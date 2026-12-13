@@ -20,6 +20,10 @@
 ## 效果预览
 
 <p align="center">
+  <img src="./docs/assets/preview-home.png" alt="cua-spaces-hans 首页效果预览：简体中文主界面" width="100%" />
+</p>
+
+<p align="center">
   <img src="./docs/assets/preview.png" alt="cua-spaces-hans 效果预览：标题栏语言切换菜单与悬浮圆钮" width="100%" />
 </p>
 
