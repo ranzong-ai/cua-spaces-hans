@@ -86,6 +86,8 @@ is_official_signed() {
 official_has_native_zh() {
   local app="$1"
   is_official_signed "$app" || return 1
+  # 必须同时通过官方签名校验，避免把上次中断导致的半成品误判为“官方已内置中文”
+  codesign --verify "$app" >/dev/null 2>&1 || return 1
   grep -rq "简体中文" "$app/Contents/Resources/WebUI/assets/" 2>/dev/null
 }
 
