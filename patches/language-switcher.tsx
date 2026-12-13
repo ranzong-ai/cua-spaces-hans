@@ -17,10 +17,13 @@ interface FloatPos {
   y: number;
 }
 
-const HANS_VERSION = "v0.1.0";
+const HANS_VERSION = "v0.2.0";
+const REPO_SLUG = "ranzong-ai/cua-spaces-hans";
+const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
 const MODE_KEY = "cua-spaces:hans-entry-mode";
 const POS_KEY = "cua-spaces:hans-float-pos";
 const RESTORE_CMD = "./cua-spaces-hans.sh restore";
+const SELF_UPDATE_CMD = "./cua-spaces-hans.sh self-update";
 
 function readMode(): EntryMode {
   try {
@@ -40,6 +43,17 @@ function readPos(): FloatPos | null {
   return null;
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -55,6 +69,7 @@ export function LanguageSwitcher() {
   const [mode, setMode] = useState<EntryMode>(readMode);
   const [pos, setPos] = useState<FloatPos | null>(readPos);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const dragRef = useRef<{
     startX: number;
@@ -73,9 +88,65 @@ export function LanguageSwitcher() {
     } catch {}
   };
 
+  const handleCheckUpdate = () => {
+    if (checkingUpdate) return;
+    setMenuOpen(false);
+    setCheckingUpdate(true);
+    toast(isZh ? "正在检查汉化更新…" : "Checking for localization updates…", {
+      type: "info",
+      group: "cua-spaces-hans-update",
+    });
+
+    void fetch(LATEST_RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as { tag_name?: string };
+        const latest = (data.tag_name ?? "").trim();
+        if (!latest) throw new Error("empty release tag");
+        if (compareSemver(latest, HANS_VERSION) > 0) {
+          await copyText(SELF_UPDATE_CMD);
+          toast(
+            isZh ? `发现新版本 ${latest}` : `New version ${latest} available`,
+            {
+              description: isZh
+                ? `当前为 ${HANS_VERSION}。已复制更新命令：${SELF_UPDATE_CMD}（在 cua-spaces-hans 目录执行即可更新）。`
+                : `Current: ${HANS_VERSION}. Copied "${SELF_UPDATE_CMD}" to clipboard.`,
+              type: "info",
+              group: "cua-spaces-hans-update",
+            },
+          );
+        } else {
+          toast(
+            isZh ? `当前已是最新版本 (${HANS_VERSION})` : `You're up to date (${HANS_VERSION})`,
+            {
+              description: isZh
+                ? "如官方 Cua Spaces 有大版本更新，可运行 ./cua-spaces-hans.sh patch --rebuild-web 同步。"
+                : "After official Cua Spaces updates, run ./cua-spaces-hans.sh patch --rebuild-web.",
+              type: "success",
+              group: "cua-spaces-hans-update",
+            },
+          );
+        }
+      })
+      .catch(() => {
+        toast(isZh ? "检查更新失败" : "Update check failed", {
+          description: isZh
+            ? `无法连接 GitHub，请检查网络或手动运行：${SELF_UPDATE_CMD}`
+            : `Could not reach GitHub. Try running "${SELF_UPDATE_CMD}" manually.`,
+          type: "error",
+          group: "cua-spaces-hans-update",
+        });
+      })
+      .finally(() => {
+        setCheckingUpdate(false);
+      });
+  };
+
   const handleAbout = () => {
     setMenuOpen(false);
-    toast(isZh ? `cua-spaces-hans ${HANS_VERSION}` : `cua-spaces-hans ${HANS_VERSION}`, {
+    toast(`cua-spaces-hans ${HANS_VERSION}`, {
       description: isZh
         ? "基于官方 i18next 与社区 PR trycua/cua#8983 构建，100% 正文隔离，支持 APFS 无损还原官方原版。"
         : "Built on Cua Spaces native i18next & community PR trycua/cua#8983. Content-isolated with lossless APFS backup.",
@@ -168,9 +239,12 @@ export function LanguageSwitcher() {
 
           <MenuPrimitive.Separator className="my-1.5 h-px bg-border" />
 
+          <MenuPrimitive.Item onClick={handleCheckUpdate} disabled={checkingUpdate} className={rowClass}>
+            <span>{isZh ? "检查汉化更新" : "Check for Updates"}</span>
+            <span className="text-[11px] text-muted-foreground">{HANS_VERSION}</span>
+          </MenuPrimitive.Item>
           <MenuPrimitive.Item onClick={handleAbout} className={rowClass}>
             <span>{isZh ? "关于 cua-spaces-hans" : "About cua-spaces-hans"}</span>
-            <span className="text-[11px] text-muted-foreground">{HANS_VERSION}</span>
           </MenuPrimitive.Item>
 
           <MenuPrimitive.Separator className="my-1.5 h-px bg-border" />

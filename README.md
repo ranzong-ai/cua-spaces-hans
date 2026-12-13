@@ -16,13 +16,36 @@
 
 ---
 
+## 效果预览
+
+<table>
+  <tr>
+    <td align="center" width="46%">
+      <img src="./docs/assets/menu-topbar.jpg" alt="标题栏语言切换菜单" />
+      <br /><sub>标题栏「文/A」实时切换菜单</sub>
+    </td>
+    <td align="center" width="27%">
+      <img src="./docs/assets/floating-zh.jpg" alt="悬浮圆钮中文模式" />
+      <br /><sub>可拖拽悬浮圆钮（中文）</sub>
+    </td>
+    <td align="center" width="27%">
+      <img src="./docs/assets/floating-en.jpg" alt="悬浮圆钮英文模式" />
+      <br /><sub>一键热切换回英文</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心特性
 
 - **100% 正文隔离**：基于 Cua Spaces 原生 `i18next` 多语言体系构建（覆盖 19 个命名空间、2,086 条 WebUI 词条 + 33 条原生 Swift 词条），仅翻译界面元素，**绝不触碰代码、终端输出、虚拟机画面或 AI Agent 对话正文**。
 - **内嵌「文/A」实时热切换**：
   - 标题栏右上角内置 **`文/A`** 快捷菜单，毫秒级切换「简体中文 / English」，与「设置 → 通用 → 语言」双向同步；
   - 支持切换为可拖拽、自动记忆坐标的**悬浮圆钮（中 / EN）**；
-  - 菜单内置版本信息与「卸载汉化…」快捷指引。
+  - 菜单内置「检查汉化更新」、版本信息与「卸载汉化…」快捷指引。
+- **官方原生中文自动探测**：每次运行 `patch` / `copy` 时自动检测官方原版是否已内置简体中文——若未来官方合入上游多语言，脚本将自动提醒您无缝切回官方原版，避免冗余补丁。
+- **补齐核心模块漏翻**：对 `core_bg.wasm` 直接输出且绕过 `i18next` 的固定 UI 标签（如 `CLOUDS`、`Connect a cloud`、`Online`、`Offline` 等）做了精确映射补齐，并完整支持中英实时热切换。
 - **单 App 原地模式 + APFS 零空间官方快照（推荐）**：
   - 系统仅保留**一个** `/Applications/Cua Spaces.app`，避免双图标、Spotlight 重复索引与开机自启冲突；
   - 打补丁前自动通过 APFS Copy-on-Write 备份 100% 完整的官方签名应用（几乎不占额外空间），执行 `restore` **1 秒无损恢复官方原版与 Sparkle 自动更新能力**；
@@ -84,7 +107,10 @@ cd cua-spaces-hans
 # 4. 官方发布新版本后，重新编译并同步汉化
 ./cua-spaces-hans.sh patch --rebuild-web
 
-# 5. 卸载汉化（1 秒无损还原为官方签名原版，不影响账号与 Space 数据）
+# 5. 检查并更新 cua-spaces-hans 工具自身
+./cua-spaces-hans.sh self-update
+
+# 6. 卸载汉化（1 秒无损还原为官方签名原版，不影响账号与 Space 数据）
 ./cua-spaces-hans.sh restore
 ```
 

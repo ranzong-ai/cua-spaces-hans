@@ -20,6 +20,10 @@ UPSTREAM_DIR="$SCRIPT_DIR/upstream"
 WEB_DIR="$UPSTREAM_DIR/apps/cua-spaces-web"
 NATIVE_ZH_JSON="$SCRIPT_DIR/locales/native-zh-Hans.json"
 SWITCHER_PATCH="$SCRIPT_DIR/patches/language-switcher.tsx"
+CORE_L10N_PATCH="$SCRIPT_DIR/patches/core-l10n.ts"
+VERSION_FILE="$SCRIPT_DIR/VERSION"
+HANS_VERSION="$(cat "$VERSION_FILE" 2>/dev/null || echo "v0.2.0")"
+SELF_REPO_API="https://api.github.com/repos/ranzong-ai/cua-spaces-hans/releases/latest"
 WATCH_PLIST="$HOME/Library/LaunchAgents/com.cua-spaces-hans.watch.plist"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
@@ -32,6 +36,7 @@ REBUILD_WEB=0
 WEBUI_TAR=""
 NO_LAUNCH=0
 DELETE_COPY=0
+FORCE=0
 
 usage() {
   cat <<'EOF'
@@ -45,6 +50,7 @@ cua-spaces-hans — Cua Spaces (macOS) 安全简体中文汉化工具
                    自动通过 APFS 快照备份原版官方签名应用，随时可无损 restore
   copy             生成独立汉化副本 ~/Applications/Cua Spaces 汉化版.app（不触碰原版）
   restore          一键无损还原官方原版应用并切回原版后台登录项
+  self-update      检查并更新 cua-spaces-hans 工具自身到最新版本
   watch            启用官方更新自动同步监听（基于 launchd WatchPaths，零后台常驻）
   unwatch          关闭官方更新自动同步监听
   status           查看当前版本、签名、备份、后台服务与监听状态
@@ -53,6 +59,7 @@ cua-spaces-hans — Cua Spaces (macOS) 安全简体中文汉化工具
   --rebuild-web           强制拉取/同步上游前端源码并重新编译中文 WebUI
   --webui-tar <路径/URL>  使用预编译 WebUI 压缩包（免装 Node.js / npm）
   --sign <证书名>         指定本地代码签名证书（默认 ad-hoc `-`；使用固定证书可免重授权）
+  --force                 即使检测到官方已原生内置简体中文，仍强制继续
   --no-launch             完成后不自动启动应用
   --delete-copy           在 restore 时同时删除独立汉化副本
   -h, --help              显示此帮助
@@ -76,6 +83,12 @@ is_official_signed() {
   [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]]
 }
 
+official_has_native_zh() {
+  local app="$1"
+  is_official_signed "$app" || return 1
+  grep -rq "简体中文" "$app/Contents/Resources/WebUI/assets/" 2>/dev/null
+}
+
 quit_cua_spaces() {
   osascript -e 'tell application id "com.trycua.spaces.macos" to quit' 2>/dev/null || true
   sleep 1
@@ -94,21 +107,21 @@ register_helpers_and_launch() {
   local target="$1"
   local bin="$target/Contents/MacOS/CuaSpacesMac"
 
-  log "刷新 macOS LaunchServices 缓存并重置后台登录项绑定..."
+  log "刷新 macOS LaunchServices 缓存..."
   "$LSREGISTER" -u "$target" >/dev/null 2>&1 || true
   "$LSREGISTER" -f "$target" >/dev/null 2>&1 || true
-  sleep 2
-  # 先显式注销旧签名绑定（防止 SMAppService.register 在已注册状态下跳过更新导致 Launch Constraint 冲突）
+
+  # 先通过 LaunchServices 拉起新签名应用，让 macOS BTM/smd 同步最新 CDHash，再重置后台登录项，避免 Launch Constraint 冲突
+  if [[ "$NO_LAUNCH" -eq 0 ]]; then
+    log "正在启动 $(basename "$target") 并同步后台登录项..."
+    open "$target"
+    sleep 2
+  fi
   "$bin" --driver-helper unregister >/dev/null 2>&1 || true
   "$bin" --service-helper unregister >/dev/null 2>&1 || true
   sleep 1
   "$bin" --service-helper register >/dev/null 2>&1 || true
   "$bin" --driver-helper register >/dev/null 2>&1 || true
-
-  if [[ "$NO_LAUNCH" -eq 0 ]]; then
-    log "正在启动 $(basename "$target")..."
-    open "$target"
-  fi
 }
 
 backup_official_app() {
@@ -154,11 +167,17 @@ ensure_upstream_repo() {
 
 apply_switcher_patch() {
   [[ -f "$SWITCHER_PATCH" ]] || err "缺少切换按钮组件：$SWITCHER_PATCH"
+  [[ -f "$CORE_L10N_PATCH" ]] || err "缺少核心词条补丁：$CORE_L10N_PATCH"
   cp "$SWITCHER_PATCH" "$WEB_DIR/src/components/shell/language-switcher.tsx"
+  cp "$CORE_L10N_PATCH" "$WEB_DIR/src/i18n/core-l10n.ts"
 
-  node - "$WEB_DIR/src/components/shell/top-bar.tsx" "$WEB_DIR/src/i18n/languages.ts" <<'JS'
+  node - \
+    "$WEB_DIR/src/components/shell/top-bar.tsx" \
+    "$WEB_DIR/src/i18n/languages.ts" \
+    "$WEB_DIR/src/components/spaces/tree-extras.tsx" \
+    "$WEB_DIR/src/lib/machines.ts" <<'JS'
 const fs = require("fs");
-const [topBarPath, langPath] = process.argv.slice(2);
+const [topBarPath, langPath, treeExtrasPath, machinesPath] = process.argv.slice(2);
 
 let topBar = fs.readFileSync(topBarPath, "utf8");
 if (!topBar.includes("./language-switcher")) {
@@ -181,6 +200,46 @@ langs = langs.replace(
   '{ code: "zh-Hans", endonym: "简体中文", status: "reviewed" }'
 );
 fs.writeFileSync(langPath, langs, "utf8");
+
+// 补齐 core_bg.wasm 直接输出的 Clouds / Connect a cloud（支持实时中英切换）
+let treeExtras = fs.readFileSync(treeExtrasPath, "utf8");
+if (!treeExtras.includes("@/i18n/core-l10n")) {
+  treeExtras = treeExtras.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!treeExtras.includes("localizeCoreLabel(clouds.group.title)")) {
+  treeExtras = treeExtras.replace(
+    "export function CloudsSection() {\n  const { view } = useMachines();",
+    "export function CloudsSection() {\n  useT();\n  const { view } = useMachines();"
+  );
+  treeExtras = treeExtras.replace(
+    '<GroupedSection title={clouds.group.title} className="mt-8" data-cloud-group="clouds">',
+    '<GroupedSection title={localizeCoreLabel(clouds.group.title)} className="mt-8" data-cloud-group="clouds">'
+  );
+  treeExtras = treeExtras.replace(
+    "{clouds.group.connectLabel}",
+    "{localizeCoreLabel(clouds.group.connectLabel)}"
+  );
+}
+fs.writeFileSync(treeExtrasPath, treeExtras, "utf8");
+
+// 补齐 core_bg.wasm 直接输出的 Online / Offline / Not sharing 状态词
+let machines = fs.readFileSync(machinesPath, "utf8");
+if (!machines.includes("@/i18n/core-l10n")) {
+  machines = machines.replace(
+    'import { t } from "@/i18n";',
+    'import { t } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!machines.includes("localizeCoreLabel(m.status)")) {
+  machines = machines.replace(
+    "if (m.status) return m.status;",
+    "if (m.status) return localizeCoreLabel(m.status);"
+  );
+}
+fs.writeFileSync(machinesPath, machines, "utf8");
 JS
 }
 
@@ -362,6 +421,11 @@ cmd_patch() {
   [[ -d "$SOURCE_APP" ]] || err "未找到原版应用：$SOURCE_APP"
   mkdir -p "$STATE_DIR"
 
+  if [[ "$FORCE" -eq 0 ]] && official_has_native_zh "$SOURCE_APP"; then
+    ok "检测到官方原版 Cua Spaces (v$(app_version "$SOURCE_APP")) 已原生内置简体中文！您可直接打开官方版使用，无需打补丁（如需强行注入「文/A」快捷切换按钮，请加 --force）。"
+    exit 0
+  fi
+
   # 若之前装过独立副本，提示并清理其后台争抢
   quit_cua_spaces
   backup_official_app
@@ -393,6 +457,11 @@ cmd_patch() {
 cmd_copy() {
   [[ -d "$SOURCE_APP" ]] || err "未找到原版应用：$SOURCE_APP"
   mkdir -p "$STATE_DIR" "$(dirname "$COPY_APP")"
+
+  if [[ "$FORCE" -eq 0 ]] && official_has_native_zh "$SOURCE_APP"; then
+    ok "检测到官方原版 Cua Spaces (v$(app_version "$SOURCE_APP")) 已原生内置简体中文！您可直接打开官方版使用（如需强行构建副本，请加 --force）。"
+    exit 0
+  fi
 
   quit_cua_spaces
   prepare_webui_dist "$SOURCE_APP"
@@ -486,8 +555,36 @@ cmd_auto_sync_hook() {
   fi
 }
 
+cmd_self_update() {
+  log "当前工具版本: ${HANS_VERSION}，正在检查 GitHub 最新版本..."
+  local latest_tag=""
+  latest_tag="$(curl -fsSL -H "Accept: application/vnd.github+json" "$SELF_REPO_API" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
+  if [[ -n "$latest_tag" ]]; then
+    log "GitHub 最新 Release: ${latest_tag}"
+  else
+    warn "无法获取 GitHub Release 版本号，将直接尝试拉取主分支更新..."
+  fi
+
+  if [[ -d "$SCRIPT_DIR/.git" ]]; then
+    if [[ -n "$(git -C "$SCRIPT_DIR" status --porcelain 2>/dev/null)" ]]; then
+      warn "检测到本地存在未提交修改，为保护您的改动已跳过 git pull。请先提交或暂存后再更新。"
+      exit 1
+    fi
+    git -C "$SCRIPT_DIR" pull --ff-only origin main
+    local new_ver
+    new_ver="$(cat "$VERSION_FILE" 2>/dev/null || echo "$HANS_VERSION")"
+    if [[ "$new_ver" != "$HANS_VERSION" ]]; then
+      ok "已更新至 ${new_ver}！请运行 ./cua-spaces-hans.sh patch --rebuild-web 使新版汉化生效。"
+    else
+      ok "当前已是最新版本 (${new_ver})。"
+    fi
+  else
+    warn "当前目录不是 git 仓库，请前往 https://github.com/ranzong-ai/cua-spaces-hans/releases 下载最新版。"
+  fi
+}
+
 cmd_status() {
-  echo "=== Cua Spaces 汉化状态 ==="
+  echo "=== Cua Spaces 汉化状态 (cua-spaces-hans ${HANS_VERSION}) ==="
   if [[ -d "$SOURCE_APP" ]]; then
     echo "原版路径: $SOURCE_APP (v$(app_version "$SOURCE_APP"), TeamID=$(app_team_id "$SOURCE_APP"))"
   else
@@ -526,6 +623,7 @@ while [[ $# -gt 0 ]]; do
     --rebuild-web) REBUILD_WEB=1 ;;
     --webui-tar)   WEBUI_TAR="${2:-}"; shift ;;
     --sign)        SIGN_IDENTITY="${2:-}"; shift ;;
+    --force)       FORCE=1 ;;
     --no-launch)   NO_LAUNCH=1 ;;
     --delete-copy) DELETE_COPY=1 ;;
     -h|--help)     usage; exit 0 ;;
@@ -538,6 +636,7 @@ case "$CMD" in
   patch)            cmd_patch ;;
   copy)             cmd_copy ;;
   restore)          cmd_restore ;;
+  self-update)      cmd_self_update ;;
   watch)            cmd_watch ;;
   unwatch)          cmd_unwatch ;;
   --auto-sync-hook) cmd_auto_sync_hook ;;
