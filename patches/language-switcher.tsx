@@ -17,7 +17,7 @@ interface FloatPos {
   y: number;
 }
 
-const HANS_VERSION = "v0.2.1";
+const HANS_VERSION = "v0.2.2";
 const REPO_SLUG = "ranzong-ai/cua-spaces-hans";
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
 const MODE_KEY = "cua-spaces:hans-entry-mode";

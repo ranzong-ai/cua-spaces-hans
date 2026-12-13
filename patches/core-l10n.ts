@@ -128,6 +128,38 @@ const CORE_ZH_LABELS: Readonly<Record<string, string>> = {
   "Install a downloaded update when Cua Spaces quits": "退出 Cua Spaces 时自动安装已下载的更新",
   "Check Now": "立即检查",
   "Last check: Never": "上次检查：从未",
+
+  // Settings — Connections (Coding apps, Agent menu, Providers, GitHub)
+  "Coding apps": "编程应用",
+  Connect: "连接",
+  Connected: "已连接",
+  Connecting: "正在连接…",
+  "Connecting…": "正在连接…",
+  Reconnect: "重新连接",
+  "Needs reconnect": "需要重新连接",
+  "Needs a connected provider.": "需要先连接一个模型服务商。",
+  "Set up new apps automatically": "自动配置新安装的应用",
+  "When you install another coding app, Cua adds itself and tells you.":
+    "当你安装新的编程应用时，Cua 会自动接入并通知你。",
+  "Agent menu": "智能体菜单",
+  "Signed in": "已登录",
+  "Not signed in": "未登录",
+  "Hidden apps keep their sign-ins.": "隐藏的应用仍会保留其登录状态。",
+  "Keep at least one app shown.": "至少保留一个显示的应用。",
+  Providers: "模型服务商",
+  "Not connected": "未连接",
+  "Custom endpoint": "自定义接口",
+  "Add a key by variable name": "按环境变量名添加密钥",
+  "For a provider that isn't listed, save its key under the variable its app reads, like MISTRAL_API_KEY.":
+    "若未列出所需服务商，可按应用读取的环境变量名保存密钥（例如 MISTRAL_API_KEY）。",
+  "Sign-ins and keys stay on this Mac in the Keychain. Each one is only given to the apps that use it.":
+    "登录状态与密钥仅保存在这台 Mac 的钥匙串中，且只提供给需要它们的应用。",
+  "Search providers": "搜索服务商",
+  "No matching providers.": "没有匹配的服务商。",
+  Rescan: "重新扫描",
+  "Rescanning…": "正在扫描…",
+  "Cua uses this to push a branch and open a pull request after you approve a card. The sign-in stays on this computer; Spaces never get it.":
+    "在你批准卡片后，Cua 会用它推送分支并创建 Pull Request。登录信息仅留在这台电脑上，Space 永远无法获取。",
 };
 
 export function localizeCoreLabel(label: string, lng: string = i18next.language ?? "en"): string {
@@ -135,6 +167,19 @@ export function localizeCoreLabel(label: string, lng: string = i18next.language 
   const exact = CORE_ZH_LABELS[label];
   if (exact) return exact;
   if (label.startsWith("Version ")) return `版本 ${label.slice("Version ".length)}`;
+
+  const signInNeed = /^Needs a sign-in to (.+)\.$/.exec(label);
+  if (signInNeed) return `需要登录 ${signInNeed[1]}。`;
+
+  const apiKeyNeed = /^Needs an API key for (.+)\.$/.exec(label);
+  if (apiKeyNeed) return `需要 ${apiKeyNeed[1]} 的 API 密钥。`;
+
+  const ghSignedIn = /^Signed in as (.+) with gh$/.exec(label);
+  if (ghSignedIn) return `已通过 gh 登录为 ${ghSignedIn[1]}`;
+
+  const signedInAs = /^Signed in as (.+)$/.exec(label);
+  if (signedInAs) return `已登录为 ${signedInAs[1]}`;
+
   return label;
 }
 

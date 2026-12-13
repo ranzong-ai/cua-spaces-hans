@@ -179,7 +179,10 @@ apply_switcher_patch() {
     "$WEB_DIR/src/components/settings/core-section.tsx" \
     "$WEB_DIR/src/components/settings/runtime-rows.tsx" \
     "$WEB_DIR/src/components/settings/general-tab.tsx" \
-    "$WEB_DIR/src/routes/settings/about.tsx" <<'JS'
+    "$WEB_DIR/src/routes/settings/about.tsx" \
+    "$WEB_DIR/src/components/settings/connections/connectors-page.tsx" \
+    "$WEB_DIR/src/components/settings/connections/agent-menu-group.tsx" \
+    "$WEB_DIR/src/components/settings/connections/github-group.tsx" <<'JS'
 const fs = require("fs");
 const [
   topBarPath,
@@ -190,6 +193,9 @@ const [
   runtimeRowsPath,
   generalTabPath,
   aboutPath,
+  connectorsPagePath,
+  agentMenuPath,
+  githubGroupPath,
 ] = process.argv.slice(2);
 
 let topBar = fs.readFileSync(topBarPath, "utf8");
@@ -355,6 +361,90 @@ if (!about.includes("localizeCoreLabel(view.title)")) {
   );
 }
 fs.writeFileSync(aboutPath, about, "utf8");
+
+// 补齐设置-连接页（Coding apps / Providers / Custom endpoint）
+let connPage = fs.readFileSync(connectorsPagePath, "utf8");
+if (!connPage.includes("@/i18n/core-l10n")) {
+  connPage = connPage.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!connPage.includes("localizeCoreLabel(view.appsTitle)")) {
+  connPage = connPage.replace("title={view.appsTitle}", "title={localizeCoreLabel(view.appsTitle)}");
+  connPage = connPage.replace("label={view.autoLabel}", "label={localizeCoreLabel(view.autoLabel)}");
+  connPage = connPage.replace("description={view.autoHelp}", "description={localizeCoreLabel(view.autoHelp)}");
+  connPage = connPage.replace(
+    'title={view.providersTitle} footer={view.providersFooter}',
+    'title={localizeCoreLabel(view.providersTitle)} footer={view.providersFooter ? localizeCoreLabel(view.providersFooter) : view.providersFooter}'
+  );
+  connPage = connPage.replace("label={view.addOtherLabel}", "label={localizeCoreLabel(view.addOtherLabel)}");
+  connPage = connPage.replace("description={view.otherHelp}", "description={localizeCoreLabel(view.otherHelp)}");
+  connPage = connPage.replace("placeholder={view.moreSearchLabel}", "placeholder={localizeCoreLabel(view.moreSearchLabel)}");
+  connPage = connPage.replace("{view.moreEmpty}", "{localizeCoreLabel(view.moreEmpty)}");
+  connPage = connPage.replace(
+    "export function AppRow(",
+    "export function AppRow("
+  );
+  connPage = connPage.replace(
+    "function AppRow({ row, lit, onOpen, onConnect }: { row: ConnectorAppRow; lit: boolean; onOpen: () => void; onConnect: () => void }) {\n  const stop =",
+    "function AppRow({ row, lit, onOpen, onConnect }: { row: ConnectorAppRow; lit: boolean; onOpen: () => void; onConnect: () => void }) {\n  useT();\n  const stop ="
+  );
+  connPage = connPage.replace("            {row.line}\n          </p>", "            {localizeCoreLabel(row.line)}\n          </p>");
+  connPage = connPage.replace(
+    "<CheckIcon className=\"size-3.5 text-success\" /> {row.connectedLabel}",
+    "<CheckIcon className=\"size-3.5 text-success\" /> {localizeCoreLabel(row.connectedLabel)}"
+  );
+  connPage = connPage.replace("          {row.button.label}\n        </Button>", "          {localizeCoreLabel(row.button.label)}\n        </Button>");
+  connPage = connPage.replace("<div className=\"truncate\">{row.label}</div>", "<div className=\"truncate\">{localizeCoreLabel(row.label)}</div>");
+  connPage = connPage.replace("          {line}\n        </p>", "          {localizeCoreLabel(line)}\n        </p>");
+  connPage = connPage.replace(
+    "<CheckIcon className=\"size-3.5 text-success\" /> {row.status}",
+    "<CheckIcon className=\"size-3.5 text-success\" /> {localizeCoreLabel(row.status)}"
+  );
+}
+fs.writeFileSync(connectorsPagePath, connPage, "utf8");
+
+// 补齐设置-连接页 Agent menu 分组
+let agentMenu = fs.readFileSync(agentMenuPath, "utf8");
+if (!agentMenu.includes("@/i18n/core-l10n")) {
+  agentMenu = agentMenu.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!agentMenu.includes("localizeCoreLabel(view.title)")) {
+  agentMenu = agentMenu.replace("      title={view.title}", "      title={localizeCoreLabel(view.title)}");
+  agentMenu = agentMenu.replace("          {view.help}", "          {localizeCoreLabel(view.help)}");
+  agentMenu = agentMenu.replace("{note ? <> {note}</> : null}", "{note ? <> {localizeCoreLabel(note)}</> : null}");
+  agentMenu = agentMenu.replace(
+    "<p className=\"mt-px truncate text-xs text-muted-foreground\">{r.status}</p>",
+    "<p className=\"mt-px truncate text-xs text-muted-foreground\">{localizeCoreLabel(r.status)}</p>"
+  );
+}
+fs.writeFileSync(agentMenuPath, agentMenu, "utf8");
+
+// 补齐设置-连接页 GitHub 分组
+let ghGroup = fs.readFileSync(githubGroupPath, "utf8");
+if (!ghGroup.includes("@/i18n/core-l10n")) {
+  ghGroup = ghGroup.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!ghGroup.includes("localizeCoreLabel(view.rescanLabel)")) {
+  ghGroup = ghGroup.replace(
+    "export function GithubGroup({ onPaste, saved }: { onPaste: () => void; saved: boolean }) {\n  const g =",
+    "export function GithubGroup({ onPaste, saved }: { onPaste: () => void; saved: boolean }) {\n  useT();\n  const g ="
+  );
+  ghGroup = ghGroup.replace(
+    "title={view.title} footer={view.footer}",
+    "title={localizeCoreLabel(view.title)} footer={view.footer ? localizeCoreLabel(view.footer) : view.footer}"
+  );
+  ghGroup = ghGroup.replace("          {view.rescanLabel}", "          {localizeCoreLabel(view.rescanLabel)}");
+  ghGroup = ghGroup.replace("          {row.line}\n        </p>", "          {localizeCoreLabel(row.line)}\n        </p>");
+}
+fs.writeFileSync(githubGroupPath, ghGroup, "utf8");
 JS
 }
 
