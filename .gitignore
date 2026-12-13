@@ -1,0 +1,9 @@
+# 上游源码克隆与前端构建缓存（运行脚本时自动拉取）
+upstream/
+dist/
+node_modules/
+
+# macOS 系统文件
+.DS_Store
+*.log
+*.tar.gz

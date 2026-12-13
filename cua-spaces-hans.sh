@@ -1,0 +1,546 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ==============================================================================
+# cua-spaces-hans: Cua Spaces (macOS) 简体中文汉化工具
+# - 顺应官方 i18next 架构，100% 正文隔离（不误改代码、终端与 Agent 对话）
+# - 内置 Antigravity-Hans 同款「文/A」标题栏/悬浮中英实时切换按钮
+# - 支持原地模式（APFS 零空间备份 + 一键无损还原）与独立副本模式
+# - 局部保权签名（禁用 --deep），原封保留内嵌虚拟化/录屏组件官方签名
+# ==============================================================================
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOURCE_APP="${SOURCE_APP:-/Applications/Cua Spaces.app}"
+COPY_APP="${COPY_APP:-$HOME/Applications/Cua Spaces 汉化版.app}"
+STATE_DIR="${CUA_SPACES_HANS_HOME:-$HOME/.cua-spaces-hans}"
+BACKUP_DIR="$STATE_DIR/backup"
+# 注意：备份目录名故意不带 .app 后缀，避免 macOS LaunchServices 将备份索引为重复的 Bundle ID 导致启动约束冲突
+BACKUP_APP="$BACKUP_DIR/CuaSpaces.official.backup"
+UPSTREAM_DIR="$SCRIPT_DIR/upstream"
+WEB_DIR="$UPSTREAM_DIR/apps/cua-spaces-web"
+NATIVE_ZH_JSON="$SCRIPT_DIR/locales/native-zh-Hans.json"
+SWITCHER_PATCH="$SCRIPT_DIR/patches/language-switcher.tsx"
+WATCH_PLIST="$HOME/Library/LaunchAgents/com.cua-spaces-hans.watch.plist"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+UPSTREAM_REPO="${CUA_HANS_UPSTREAM_REPO:-https://github.com/herman-zz/cua.git}"
+UPSTREAM_BRANCH="${CUA_HANS_UPSTREAM_BRANCH:-feat/cua-spaces-web-zh-hans}"
+OFFICIAL_TEAM_ID="YCK386LBJ7"
+
+SIGN_IDENTITY="-"
+REBUILD_WEB=0
+WEBUI_TAR=""
+NO_LAUNCH=0
+DELETE_COPY=0
+
+usage() {
+  cat <<'EOF'
+cua-spaces-hans — Cua Spaces (macOS) 安全简体中文汉化工具
+
+用法:
+  ./cua-spaces-hans.sh <子命令> [选项]
+
+子命令:
+  patch            原地汉化 /Applications/Cua Spaces.app（推荐：系统仅保留一个 App）
+                   自动通过 APFS 快照备份原版官方签名应用，随时可无损 restore
+  copy             生成独立汉化副本 ~/Applications/Cua Spaces 汉化版.app（不触碰原版）
+  restore          一键无损还原官方原版应用并切回原版后台登录项
+  watch            启用官方更新自动同步监听（基于 launchd WatchPaths，零后台常驻）
+  unwatch          关闭官方更新自动同步监听
+  status           查看当前版本、签名、备份、后台服务与监听状态
+
+选项:
+  --rebuild-web           强制拉取/同步上游前端源码并重新编译中文 WebUI
+  --webui-tar <路径/URL>  使用预编译 WebUI 压缩包（免装 Node.js / npm）
+  --sign <证书名>         指定本地代码签名证书（默认 ad-hoc `-`；使用固定证书可免重授权）
+  --no-launch             完成后不自动启动应用
+  --delete-copy           在 restore 时同时删除独立汉化副本
+  -h, --help              显示此帮助
+EOF
+}
+
+log()  { printf "\033[1;34m[cua-spaces-hans]\033[0m %s\n" "$*"; }
+ok()   { printf "\033[1;32m[✓]\033[0m %s\n" "$*"; }
+warn() { printf "\033[1;33m[!]\033[0m %s\n" "$*" >&2; }
+err()  { printf "\033[1;31m[✗]\033[0m %s\n" "$*" >&2; exit 1; }
+
+app_version() {
+  /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || echo "unknown"
+}
+
+app_team_id() {
+  codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2; exit}'
+}
+
+is_official_signed() {
+  [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]]
+}
+
+quit_cua_spaces() {
+  osascript -e 'tell application id "com.trycua.spaces.macos" to quit' 2>/dev/null || true
+  sleep 1
+  for candidate in "$SOURCE_APP" "$COPY_APP"; do
+    local bin="$candidate/Contents/MacOS/CuaSpacesMac"
+    if [[ -x "$bin" ]]; then
+      "$bin" --driver-helper unregister >/dev/null 2>&1 || true
+      "$bin" --service-helper unregister >/dev/null 2>&1 || true
+    fi
+  done
+  pkill -f "Cua Spaces.*\.app/Contents/MacOS/CuaSpacesMac" 2>/dev/null || true
+  sleep 1
+}
+
+register_helpers_and_launch() {
+  local target="$1"
+  local bin="$target/Contents/MacOS/CuaSpacesMac"
+
+  log "刷新 macOS LaunchServices 缓存并重置后台登录项绑定..."
+  "$LSREGISTER" -f "$target" >/dev/null 2>&1 || true
+  sleep 1
+  # 先显式注销旧签名绑定（防止 SMAppService.register 在已注册状态下跳过更新导致 Launch Constraint 冲突）
+  "$bin" --driver-helper unregister >/dev/null 2>&1 || true
+  "$bin" --service-helper unregister >/dev/null 2>&1 || true
+  sleep 1
+  "$bin" --service-helper register >/dev/null 2>&1 || true
+  "$bin" --driver-helper register >/dev/null 2>&1 || true
+
+  if [[ "$NO_LAUNCH" -eq 0 ]]; then
+    log "正在启动 $(basename "$target")..."
+    open "$target"
+  fi
+}
+
+backup_official_app() {
+  mkdir -p "$BACKUP_DIR"
+  if is_official_signed "$SOURCE_APP"; then
+    local cur_ver
+    cur_ver="$(app_version "$SOURCE_APP")"
+    log "检测到官方原版签名（v${cur_ver}），使用 APFS 零空间快照备份至 ${BACKUP_APP}..."
+    rm -rf "$BACKUP_APP"
+    if ! cp -cR "$SOURCE_APP" "$BACKUP_APP" 2>/dev/null; then
+      ditto "$SOURCE_APP" "$BACKUP_APP"
+    fi
+    echo "$cur_ver" > "$BACKUP_DIR/version.txt"
+    ok "官方原版备份完成（v${cur_ver}）"
+  elif [[ -d "$BACKUP_APP" ]] && is_official_signed "$BACKUP_APP"; then
+    ok "保留已有的官方原版备份（v$(app_version "$BACKUP_APP")），跳过覆盖"
+  else
+    warn "当前 $SOURCE_APP 非官方签名且未发现官方备份；将直接在其上更新汉化"
+  fi
+}
+
+ensure_upstream_repo() {
+  if [[ ! -d "$UPSTREAM_DIR/.git" ]]; then
+    log "首次运行：稀疏拉取上游 PR #8983 前端源码..."
+    rm -rf "$UPSTREAM_DIR"
+    git clone --depth 1 --filter=blob:none --sparse --branch "$UPSTREAM_BRANCH" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
+    (
+      cd "$UPSTREAM_DIR"
+      git sparse-checkout set \
+        apps/cua-spaces-web \
+        libs/cua/typescript/src/spaces \
+        libs/cua/crates/cua-spacesd-html5/web \
+        legal
+    )
+  elif [[ "$REBUILD_WEB" -eq 1 ]]; then
+    log "同步上游分支 $UPSTREAM_BRANCH..."
+    (
+      cd "$UPSTREAM_DIR"
+      git fetch --depth 1 origin "$UPSTREAM_BRANCH" || warn "远端拉取失败，将复用本地已缓存源码"
+    )
+  fi
+}
+
+apply_switcher_patch() {
+  [[ -f "$SWITCHER_PATCH" ]] || err "缺少切换按钮组件：$SWITCHER_PATCH"
+  cp "$SWITCHER_PATCH" "$WEB_DIR/src/components/shell/language-switcher.tsx"
+
+  node - "$WEB_DIR/src/components/shell/top-bar.tsx" "$WEB_DIR/src/i18n/languages.ts" <<'JS'
+const fs = require("fs");
+const [topBarPath, langPath] = process.argv.slice(2);
+
+let topBar = fs.readFileSync(topBarPath, "utf8");
+if (!topBar.includes("./language-switcher")) {
+  topBar = topBar.replace(
+    'import { EnvironmentTag } from "./environment-tag";',
+    'import { EnvironmentTag } from "./environment-tag";\nimport { LanguageSwitcher } from "./language-switcher";'
+  );
+}
+if (!topBar.includes("<LanguageSwitcher")) {
+  topBar = topBar.replace(
+    "{sidebarOpen ? null : <TopBarUpdateIndicator />}",
+    "{sidebarOpen ? null : <TopBarUpdateIndicator />}\n      <LanguageSwitcher />"
+  );
+}
+fs.writeFileSync(topBarPath, topBar, "utf8");
+
+let langs = fs.readFileSync(langPath, "utf8");
+langs = langs.replace(
+  '{ code: "zh-Hans", endonym: "简体中文", status: "draft" }',
+  '{ code: "zh-Hans", endonym: "简体中文", status: "reviewed" }'
+);
+fs.writeFileSync(langPath, langs, "utf8");
+JS
+}
+
+prepare_webui_dist() {
+  local wasm_source_app="$1"
+  local out_dir="$STATE_DIR/webui-dist"
+
+  # 路径 A：使用预编译 WebUI 压缩包（免 Node.js / npm）
+  if [[ -n "$WEBUI_TAR" ]]; then
+    log "使用预编译 WebUI 静态包：$WEBUI_TAR"
+    rm -rf "$out_dir"
+    mkdir -p "$out_dir"
+    local archive="$WEBUI_TAR"
+    if [[ "$WEBUI_TAR" =~ ^https?:// ]]; then
+      archive="$(mktemp /tmp/cua-webui.XXXXXX.tar.gz)"
+      curl -fsSL "$WEBUI_TAR" -o "$archive"
+    fi
+    tar -xzf "$archive" -C "$out_dir"
+    if [[ "$WEBUI_TAR" =~ ^https?:// ]]; then
+      rm -f "$archive"
+    fi
+
+    # 若压缩包未包含官方 core_bg.wasm，则自动从本机原版补入
+    local app_assets="$wasm_source_app/Contents/Resources/WebUI/assets"
+    local wasm_src
+    wasm_src="$(ls "$app_assets"/core_bg-*.wasm 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$wasm_src" ]] && ! ls "$out_dir"/assets/core_bg-*.wasm >/dev/null 2>&1; then
+      local expected_name
+      expected_name="$(grep -oE 'core_bg-[A-Za-z0-9_-]+\.wasm' "$out_dir"/assets/core-*.js 2>/dev/null | head -n 1 || true)"
+      [[ -n "$expected_name" ]] || expected_name="$(basename "$wasm_src")"
+      cp "$wasm_src" "$out_dir/assets/$expected_name"
+      ok "已从本机原版复用核心模块：$expected_name"
+    fi
+    WEBUI_READY_DIR="$out_dir"
+    return 0
+  fi
+
+  # 路径 B：本地源码构建（复用已有 dist 或 --rebuild-web 重编）
+  if [[ "$REBUILD_WEB" -eq 0 && -d "$WEB_DIR/dist" ]] && ls "$WEB_DIR/dist/assets"/core_bg-*.wasm >/dev/null 2>&1; then
+    ok "复用已编译的中文 WebUI：$WEB_DIR/dist"
+    WEBUI_READY_DIR="$WEB_DIR/dist"
+    return 0
+  fi
+
+  command -v node >/dev/null 2>&1 || err "未检测到 Node.js。请先安装 Node.js（brew install node），或使用 --webui-tar 指定预编译前端包。"
+  command -v npm >/dev/null 2>&1 || err "未检测到 npm。"
+
+  ensure_upstream_repo
+  apply_switcher_patch
+
+  log "从本机原版提取 core_bg.wasm 并编译完整简体中文 WebUI..."
+  local app_assets="$wasm_source_app/Contents/Resources/WebUI/assets"
+  mkdir -p "$WEB_DIR/src/bridge/core/wasm"
+
+  local wasm_src core_js_src wasm_basename
+  wasm_src="$(ls "$app_assets"/core_bg-*.wasm | head -n 1)"
+  core_js_src="$(grep -l "core_bg-" "$app_assets"/core-*.js | head -n 1)"
+  wasm_basename="$(basename "$wasm_src")"
+
+  cp "$wasm_src" "$WEB_DIR/src/bridge/core/wasm/core_bg.wasm"
+  node - "$core_js_src" "$wasm_basename" "$WEB_DIR/src/bridge/core/wasm/core.js" <<'JS'
+const fs = require("fs");
+const [srcJs, wasmName, dstJs] = process.argv.slice(2);
+let js = fs.readFileSync(srcJs, "utf8");
+const oldRef = "/assets/" + wasmName;
+if (!js.includes(oldRef)) {
+  console.error("无法在原版 core.js 中定位 wasm 引用:", oldRef);
+  process.exit(1);
+}
+js = js.replace(oldRef, "./core_bg.wasm");
+js = js.replace("new URL(`./core_bg.wasm`,``+import.meta.url)", 'new URL("./core_bg.wasm", import.meta.url)');
+fs.writeFileSync(dstJs, js, "utf8");
+JS
+
+  if [[ ! -d "$WEB_DIR/node_modules" ]]; then
+    log "安装前端构建依赖（首次约需 1-2 分钟）..."
+    (cd "$WEB_DIR" && npm install --no-audit --no-fund)
+  fi
+  (cd "$WEB_DIR" && CORE_WASM_PREBUILT=1 npm run build)
+  WEBUI_READY_DIR="$WEB_DIR/dist"
+}
+
+inject_localization_and_sign() {
+  local target_app="$1"
+  local ent_source_app="$2"
+
+  log "写入中文 WebUI 资源..."
+  rm -rf "$target_app/Contents/Resources/WebUI"
+  ditto "$WEBUI_READY_DIR" "$target_app/Contents/Resources/WebUI"
+
+  log "写入原生 Swift 词条并启用 macOS 简体中文系统菜单栏..."
+  # 1. 开启 App 与子 Bundle 的 CFBundleLocalizations (zh-Hans) 及 .lproj 目录
+  local main_plist="$target_app/Contents/Info.plist"
+  local kit_bundle="$target_app/Contents/Resources/CuaSpacesMac_CuaSpacesMacKit.bundle"
+  local kit_plist="$kit_bundle/Info.plist"
+
+  mkdir -p "$target_app/Contents/Resources/zh-Hans.lproj"
+  : > "$target_app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+
+  python3 - "$main_plist" "$kit_plist" "$kit_bundle" "$NATIVE_ZH_JSON" <<'PY'
+import json, pathlib, plistlib, re, sys
+
+main_plist_p = pathlib.Path(sys.argv[1])
+kit_plist_p = pathlib.Path(sys.argv[2])
+kit_bundle = pathlib.Path(sys.argv[3])
+zh_json_p = pathlib.Path(sys.argv[4])
+
+# 更新 Info.plist 声明支持 en + zh-Hans，激活 macOS 原生中文菜单栏与内置中文子包
+for plist_p in (main_plist_p, kit_plist_p):
+    if plist_p.exists():
+        with plist_p.open("rb") as f:
+            data = plistlib.load(f)
+        locs = list(data.get("CFBundleLocalizations", []))
+        for code in ("en", "zh-Hans"):
+            if code not in locs:
+                locs.append(code)
+        data["CFBundleLocalizations"] = locs
+        with plist_p.open("wb") as f:
+            plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+
+# 注入 Localizable.xcstrings 并同时生成 zh-Hans.lproj/Localizable.strings 双保险
+with zh_json_p.open("r", encoding="utf-8") as f:
+    zh_map = json.load(f)
+
+xc_path = kit_bundle / "Localizable.xcstrings"
+if xc_path.exists():
+    with xc_path.open("r", encoding="utf-8") as f:
+        xc = json.load(f)
+    strings = xc.get("strings", {})
+    added = 0
+    for key, zh_val in zh_map.items():
+        if key not in strings:
+            continue
+        en_val = strings[key].get("localizations", {}).get("en", {}).get("stringUnit", {}).get("value", "")
+        en_ph = sorted(re.findall(r"\{[a-zA-Z0-9_]+\}", en_val))
+        zh_ph = sorted(re.findall(r"\{[a-zA-Z0-9_]+\}", zh_val))
+        if en_ph != zh_ph:
+            raise ValueError(f"占位符不匹配 {key}: en={en_ph}, zh={zh_ph}")
+        strings[key].setdefault("localizations", {})["zh-Hans"] = {
+            "stringUnit": {"state": "translated", "value": zh_val}
+        }
+        added += 1
+    with xc_path.open("w", encoding="utf-8") as f:
+        json.dump(xc, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    lproj = kit_bundle / "zh-Hans.lproj"
+    lproj.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for key, zh_val in zh_map.items():
+        esc_k = key.replace("\\", "\\\\").replace('"', '\\"')
+        esc_v = zh_val.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'"{esc_k}" = "{esc_v}";')
+    (lproj / "Localizable.strings").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"已注入原生词条 {added}/{len(strings)} 条，并启用 zh-Hans.lproj 与 CFBundleLocalizations")
+PY
+
+  log "执行局部保权签名（不使用 --deep，签名身份: ${SIGN_IDENTITY}）..."
+  local tmp_ent
+  tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX.plist)"
+  codesign -d --entitlements - --xml "$ent_source_app" 2>/dev/null > "$tmp_ent"
+
+  # 清理原版过期的公证票据与隔离属性
+  rm -f "$target_app/Contents/CodeResources"
+  xattr -dr com.apple.quarantine "$target_app" 2>/dev/null || true
+
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    codesign --force --sign - --entitlements "$tmp_ent" "$target_app"
+  else
+    codesign --force --sign "$SIGN_IDENTITY" --options runtime --entitlements "$tmp_ent" "$target_app"
+  fi
+  rm -f "$tmp_ent"
+
+  codesign --verify --deep --strict "$target_app"
+  ok "签名与资源完整性校验通过！"
+}
+
+cmd_patch() {
+  [[ -d "$SOURCE_APP" ]] || err "未找到原版应用：$SOURCE_APP"
+  mkdir -p "$STATE_DIR"
+
+  # 若之前装过独立副本，提示并清理其后台争抢
+  quit_cua_spaces
+  backup_official_app
+
+  local ref_app="$SOURCE_APP"
+  if [[ -d "$BACKUP_APP" ]] && is_official_signed "$BACKUP_APP"; then
+    ref_app="$BACKUP_APP"
+    # 每次打补丁前先从干净的官方备份还原再覆盖，确保幂等无脏残留
+    log "基于官方干净备份重构 $SOURCE_APP..."
+    rm -rf "$SOURCE_APP"
+    if ! cp -cR "$BACKUP_APP" "$SOURCE_APP" 2>/dev/null; then
+      ditto "$BACKUP_APP" "$SOURCE_APP"
+    fi
+  fi
+
+  prepare_webui_dist "$ref_app"
+  inject_localization_and_sign "$SOURCE_APP" "$ref_app"
+
+  # 如果存在旧的独立副本，建议避免双副本共用 Bundle ID 冲突
+  if [[ -d "$COPY_APP" ]]; then
+    warn "检测到旧的独立副本：${COPY_APP}。原地模式只需保留一个 /Applications/Cua Spaces.app，建议删除该副本避免冲突。"
+  fi
+
+  register_helpers_and_launch "$SOURCE_APP"
+  echo "$(app_version "$SOURCE_APP")" > "$STATE_DIR/patched-version.txt"
+  ok "原地汉化完成！以后只需像往常一样启动 /Applications/Cua Spaces.app 即可。"
+}
+
+cmd_copy() {
+  [[ -d "$SOURCE_APP" ]] || err "未找到原版应用：$SOURCE_APP"
+  mkdir -p "$STATE_DIR" "$(dirname "$COPY_APP")"
+
+  quit_cua_spaces
+  prepare_webui_dist "$SOURCE_APP"
+
+  log "克隆独立副本（不动原版）-> $COPY_APP"
+  rm -rf "$COPY_APP"
+  if ! cp -cR "$SOURCE_APP" "$COPY_APP" 2>/dev/null; then
+    ditto "$SOURCE_APP" "$COPY_APP"
+  fi
+
+  inject_localization_and_sign "$COPY_APP" "$SOURCE_APP"
+  register_helpers_and_launch "$COPY_APP"
+  ok "独立汉化副本已就绪：$COPY_APP"
+}
+
+cmd_restore() {
+  quit_cua_spaces
+
+  if [[ -d "$BACKUP_APP" ]] && is_official_signed "$BACKUP_APP"; then
+    log "正在从官方快照无损还原 /Applications/Cua Spaces.app..."
+    rm -rf "$SOURCE_APP"
+    if ! cp -cR "$BACKUP_APP" "$SOURCE_APP" 2>/dev/null; then
+      ditto "$BACKUP_APP" "$SOURCE_APP"
+    fi
+    codesign --verify --deep --strict "$SOURCE_APP"
+    ok "已恢复 100% 官方签名原版（v$(app_version "$SOURCE_APP")，TeamID=$(app_team_id "$SOURCE_APP")）"
+  else
+    log "未发现原地备份，仅将后台登录项切回当前 /Applications/Cua Spaces.app..."
+  fi
+
+  if [[ "$DELETE_COPY" -eq 1 && -d "$COPY_APP" ]]; then
+    rm -rf "$COPY_APP"
+    ok "已删除独立汉化副本：$COPY_APP"
+  fi
+
+  if [[ -d "$SOURCE_APP" ]]; then
+    register_helpers_and_launch "$SOURCE_APP"
+  fi
+  ok "已切回官方原版！"
+}
+
+cmd_watch() {
+  mkdir -p "$HOME/Library/LaunchAgents" "$STATE_DIR"
+  cat > "$WATCH_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.cua-spaces-hans.watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$SCRIPT_DIR/cua-spaces-hans.sh</string>
+    <string>--auto-sync-hook</string>
+  </array>
+  <key>WatchPaths</key>
+  <array>
+    <string>$SOURCE_APP/Contents/Info.plist</string>
+  </array>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+  <key>StandardOutPath</key>
+  <string>$STATE_DIR/watch.log</string>
+  <key>StandardErrorPath</key>
+  <string>$STATE_DIR/watch.log</string>
+</dict>
+</plist>
+EOF
+  launchctl bootout "gui/$(id -u)" "$WATCH_PLIST" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST"
+  ok "已开启官方更新事件监听（WatchPaths，零常驻内存）。当原版升级时将自动检测并通知/同步。"
+}
+
+cmd_unwatch() {
+  launchctl bootout "gui/$(id -u)" "$WATCH_PLIST" 2>/dev/null || true
+  rm -f "$WATCH_PLIST"
+  ok "已关闭官方更新监听。"
+}
+
+cmd_auto_sync_hook() {
+  # 仅在检测到原版恢复为官方签名且版本号变化时触发通知，避免循环触发
+  if ! is_official_signed "$SOURCE_APP"; then
+    exit 0
+  fi
+  local cur_ver prev_ver=""
+  cur_ver="$(app_version "$SOURCE_APP")"
+  [[ -f "$STATE_DIR/patched-version.txt" ]] && prev_ver="$(cat "$STATE_DIR/patched-version.txt")"
+  if [[ "$cur_ver" != "$prev_ver" ]]; then
+    osascript -e "display notification \"检测到 Cua Spaces 已更新至 v${cur_ver}，请运行 cua-spaces-hans 同步汉化\" with title \"Cua Spaces 汉化助手\"" 2>/dev/null || true
+  fi
+}
+
+cmd_status() {
+  echo "=== Cua Spaces 汉化状态 ==="
+  if [[ -d "$SOURCE_APP" ]]; then
+    echo "原版路径: $SOURCE_APP (v$(app_version "$SOURCE_APP"), TeamID=$(app_team_id "$SOURCE_APP"))"
+  else
+    echo "原版路径: 未安装"
+  fi
+  if [[ -d "$COPY_APP" ]]; then
+    echo "独立副本: $COPY_APP (v$(app_version "$COPY_APP"), TeamID=$(app_team_id "$COPY_APP"))"
+  else
+    echo "独立副本: 无"
+  fi
+  if [[ -d "$BACKUP_APP" ]]; then
+    echo "官方快照: $BACKUP_APP (v$(app_version "$BACKUP_APP"), TeamID=$(app_team_id "$BACKUP_APP"))"
+  else
+    echo "官方快照: 无"
+  fi
+  if [[ -f "$WATCH_PLIST" ]]; then
+    echo "更新监听: 已启用 (WatchPaths)"
+  else
+    echo "更新监听: 未启用"
+  fi
+  echo "--- 后台登录项 ---"
+  launchctl print "gui/$(id -u)/com.trycua.spaces.helper" 2>/dev/null | grep -E 'state =|parent bundle version|job state' | sed 's/^/  [helper] /' || echo "  [helper] 未注册"
+  launchctl print "gui/$(id -u)/com.trycua.spaces.driver" 2>/dev/null | grep -E 'state =|parent bundle version|job state' | sed 's/^/  [driver] /' || echo "  [driver] 未注册"
+}
+
+if [[ $# -eq 0 ]]; then
+  usage
+  exit 0
+fi
+
+CMD="$1"
+shift
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --rebuild-web) REBUILD_WEB=1 ;;
+    --webui-tar)   WEBUI_TAR="${2:-}"; shift ;;
+    --sign)        SIGN_IDENTITY="${2:-}"; shift ;;
+    --no-launch)   NO_LAUNCH=1 ;;
+    --delete-copy) DELETE_COPY=1 ;;
+    -h|--help)     usage; exit 0 ;;
+    *)             err "未知参数: $1" ;;
+  esac
+  shift
+done
+
+case "$CMD" in
+  patch)            cmd_patch ;;
+  copy)             cmd_copy ;;
+  restore)          cmd_restore ;;
+  watch)            cmd_watch ;;
+  unwatch)          cmd_unwatch ;;
+  --auto-sync-hook) cmd_auto_sync_hook ;;
+  status)           cmd_status ;;
+  -h|--help)        usage ;;
+  *)                err "未知子命令: ${CMD}（运行 --help 查看用法）" ;;
+esac
