@@ -39,6 +39,7 @@
   - 打补丁前自动通过 APFS Copy-on-Write 备份 100% 完整的官方签名应用（几乎不占额外空间），执行 `restore` **1 秒无损恢复官方原版与 Sparkle 自动更新能力**；
   - 备份目录采用非 `.app` 命名，彻底杜绝 macOS LaunchServices 误索引引发的 `Launch Constraint Violation`。
 - **独立副本试水模式**：同样支持 `copy` 命令生成 `~/Applications/Cua Spaces 汉化版.app`，原版零修改。
+- **专属本地固定证书（`init-cert`，升级免重复授权）**：一条命令在系统默认登录钥匙串生成纯本地自签名证书 `Cua Spaces Hans Local`（不联网、不触碰其他钥匙串）；以后每次更新汉化或跟进官方新版，macOS 都会永久记住「屏幕录制」与「辅助功能」权限，**只需授权一次**。
 - **局部保权签名（禁用 `--deep`）**：仅重签主包外壳并保留主程序 entitlements，**原封不动保留** `cua-vz`（`com.apple.security.virtualization` 虚拟化权限）、`cua-driver`（录屏与自动化权限）、`cua-spacesd`、`cua`、`cua-netgw` 与 `Sparkle.framework` 的官方开发者签名。
 - **零后台常驻**：翻译与切换组件直接融入应用资源，平时零守护进程、零额外内存占用；可选启用 `launchd WatchPaths` 事件监听，官方更新原版时按需弹窗提醒。
 - **双入口支持**：同时提供命令行工具 `cua-spaces-hans.sh` 与双击即用的 macOS 原生图形助手 `Cua Spaces 汉化助手.command`。
@@ -82,6 +83,9 @@ flowchart LR
 ```bash
 git clone https://github.com/ranzong-ai/cua-spaces-hans.git
 cd cua-spaces-hans
+
+# （强烈推荐，仅需一次）创建专属本地签名证书，以后升级永久保留录屏与辅助功能权限
+./cua-spaces-hans.sh init-cert
 
 # 1. 原地汉化（推荐：系统只保留一个 App，自动 APFS 快照备份原版）
 ./cua-spaces-hans.sh patch
@@ -130,7 +134,7 @@ cd cua-spaces-hans
 ## 已知边界
 
 1. **状态栏托盘菜单、刘海灵动岛与后台驻留提示保持英文**：状态栏托盘菜单（`Open Cua Spaces`、`Settings...`、`Quit Cua Spaces` 等）、MacBook 刘海灵动岛（`CuaSpacesNotchUI`）及关闭窗口后台驻留气泡的文案由已编译的原生 Rust / Swift 二进制直接渲染，且不跟随 WebUI 内语言切换。为确保稳定性（不修改二进制机器码）并避免中英混排，本项目主动保留其原貌，待官方抽离多语言后自动统一。
-2. **首次权限确认**：由于主包签名变更为本地签名，首次打开时需在「系统设置 → 隐私与安全性」重新勾选一次「屏幕录制」与「辅助功能」（搭配 `--sign "固定本地证书"` 可避免后续升级重复弹窗）。
+2. **首次权限确认**：由于主包签名变更为本地签名，首次打开时需在「系统设置 → 隐私与安全性」勾选一次「屏幕录制」与「辅助功能」。运行一次 `./cua-spaces-hans.sh init-cert` 创建专属固定证书后，**以后每次升级重建都不会再重复弹窗要权限**。
 3. **不分发任何官方二进制**：本仓库仅包含构建脚本、UI 切换组件与 33 条原生词条；所有可执行文件与 `.wasm` 均来自用户本机已安装的正版 `Cua Spaces.app`。
 
 ---

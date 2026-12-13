@@ -10,10 +10,11 @@ set actions to {¬
   "2. 独立副本试水（不改动原版，生成汉化版副本）", ¬
   "3. 强制重新编译前端并原地更新汉化", ¬
   "4. 卸载汉化（1 秒无损还原官方原版）", ¬
-  "5. 检查并更新汉化工具 (self-update)", ¬
-  "6. 开启官方更新提醒监听（零后台常驻）", ¬
-  "7. 关闭官方更新提醒监听", ¬
-  "8. 查看当前汉化与服务状态"¬
+  "5. 创建专属本地证书（升级免重复授权，强烈推荐）", ¬
+  "6. 检查并更新汉化工具 (self-update)", ¬
+  "7. 开启官方更新提醒监听（零后台常驻）", ¬
+  "8. 关闭官方更新提醒监听", ¬
+  "9. 查看当前汉化与服务状态"¬
 }
 set picked to choose from list actions with title "Cua Spaces 汉化助手" with prompt "请选择要执行的操作：" default items {item 1 of actions}
 if picked is false then
@@ -40,15 +41,18 @@ case "$CHOICE" in
     "$CLI" restore --delete-copy
     ;;
   5.*)
-    "$CLI" self-update
+    "$CLI" init-cert
     ;;
   6.*)
-    "$CLI" watch
+    "$CLI" self-update
     ;;
   7.*)
-    "$CLI" unwatch
+    "$CLI" watch
     ;;
   8.*)
+    "$CLI" unwatch
+    ;;
+  9.*)
     "$CLI" status
     ;;
 esac

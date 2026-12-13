@@ -30,8 +30,10 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 UPSTREAM_REPO="${CUA_HANS_UPSTREAM_REPO:-https://github.com/herman-zz/cua.git}"
 UPSTREAM_BRANCH="${CUA_HANS_UPSTREAM_BRANCH:-feat/cua-spaces-web-zh-hans}"
 OFFICIAL_TEAM_ID="YCK386LBJ7"
+DEFAULT_CERT_NAME="Cua Spaces Hans Local"
+LOGIN_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
-SIGN_IDENTITY="-"
+SIGN_IDENTITY=""
 REBUILD_WEB=0
 WEBUI_TAR=""
 NO_LAUNCH=0
@@ -50,6 +52,7 @@ cua-spaces-hans — Cua Spaces (macOS) 安全简体中文汉化工具
                    自动通过 APFS 快照备份原版官方签名应用，随时可无损 restore
   copy             生成独立汉化副本 ~/Applications/Cua Spaces 汉化版.app（不触碰原版）
   restore          一键无损还原官方原版应用并切回原版后台登录项
+  init-cert        在默认登录钥匙串创建专属本地签名证书（以后升级免重复授权）
   self-update      检查并更新 cua-spaces-hans 工具自身到最新版本
   watch            启用官方更新自动同步监听（基于 launchd WatchPaths，零后台常驻）
   unwatch          关闭官方更新自动同步监听
@@ -58,7 +61,7 @@ cua-spaces-hans — Cua Spaces (macOS) 安全简体中文汉化工具
 选项:
   --rebuild-web           强制拉取/同步上游前端源码并重新编译中文 WebUI
   --webui-tar <路径/URL>  使用预编译 WebUI 压缩包（免装 Node.js / npm）
-  --sign <证书名>         指定本地代码签名证书（默认 ad-hoc `-`；使用固定证书可免重授权）
+  --sign <证书名>         指定本地代码签名证书（未指定时自动复用专属证书，否则用 ad-hoc `-`）
   --force                 即使检测到官方已原生内置简体中文，仍强制继续
   --no-launch             完成后不自动启动应用
   --delete-copy           在 restore 时同时删除独立汉化副本
@@ -87,6 +90,86 @@ official_has_native_zh() {
   local app="$1"
   is_official_signed "$app" || return 1
   grep -rq "简体中文" "$app/Contents/Resources/WebUI/assets/" 2>/dev/null
+}
+
+has_local_cert() {
+  security find-identity -p codesigning "$LOGIN_KEYCHAIN" 2>/dev/null | grep -Fq "\"$DEFAULT_CERT_NAME\""
+}
+
+resolve_sign_identity() {
+  if [[ -n "$SIGN_IDENTITY" ]]; then
+    return 0
+  fi
+  if has_local_cert; then
+    SIGN_IDENTITY="$DEFAULT_CERT_NAME"
+    ok "检测到专属本地证书 \"${DEFAULT_CERT_NAME}\"，升级重签将自动保留系统权限"
+  else
+    SIGN_IDENTITY="-"
+    warn "未检测到专属本地证书，本次使用临时签名（ad-hoc）。运行 ./cua-spaces-hans.sh init-cert 后可实现升级免重复授权。"
+  fi
+}
+
+cmd_init_cert() {
+  if has_local_cert; then
+    ok "专属本地证书 \"${DEFAULT_CERT_NAME}\" 已存在于默认登录钥匙串，无需重复创建。"
+    return 0
+  fi
+
+  command -v openssl >/dev/null 2>&1 || err "未检测到 openssl，无法生成本地证书。"
+  [[ -f "$LOGIN_KEYCHAIN" ]] || err "未找到默认登录钥匙串：$LOGIN_KEYCHAIN"
+
+  log "正在本机生成 10 年期专属自签名代码签名证书 \"${DEFAULT_CERT_NAME}\"（纯本地生成，绝不联网、不触碰其他钥匙串）..."
+  local tmp_dir
+  tmp_dir="$(mktemp -d /tmp/cua-hans-cert.XXXXXX)"
+
+  cat > "$tmp_dir/cert.cnf" <<EOF
+[req]
+distinguished_name = req_dn
+x509_extensions = v3_codesign
+prompt = no
+
+[req_dn]
+CN = $DEFAULT_CERT_NAME
+O = cua-spaces-hans Local Self-Signed
+
+[v3_codesign]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+subjectKeyIdentifier = hash
+EOF
+
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+    -keyout "$tmp_dir/key.pem" \
+    -out "$tmp_dir/cert.pem" \
+    -config "$tmp_dir/cert.cnf" >/dev/null 2>&1
+
+  local p12_pass="cua-hans-local-import"
+  local legacy_flag=()
+  if openssl pkcs12 -help 2>&1 | grep -q -- "-legacy"; then
+    legacy_flag=(-legacy)
+  fi
+
+  openssl pkcs12 -export "${legacy_flag[@]}" \
+    -inkey "$tmp_dir/key.pem" \
+    -in "$tmp_dir/cert.pem" \
+    -out "$tmp_dir/cert.p12" \
+    -passout "pass:$p12_pass" >/dev/null 2>&1
+
+  # 导入到默认登录钥匙串，并授权 /usr/bin/codesign 免密码使用私钥
+  security import "$tmp_dir/cert.p12" \
+    -k "$LOGIN_KEYCHAIN" \
+    -P "$p12_pass" \
+    -T /usr/bin/codesign >/dev/null
+
+  rm -rf "$tmp_dir"
+
+  if has_local_cert; then
+    ok "专属本地证书 \"${DEFAULT_CERT_NAME}\" 已就绪（存放于默认登录钥匙串）！"
+    log "以后执行 ./cua-spaces-hans.sh patch 将自动使用此证书，系统仅需授权一次，后续升级永久记住录屏与辅助功能权限。"
+  else
+    err "证书导入后未在登录钥匙串中检测到 \"${DEFAULT_CERT_NAME}\"。"
+  fi
 }
 
 quit_cua_spaces() {
@@ -602,6 +685,7 @@ if xc_path.exists():
     print(f"已注入原生词条 {added}/{len(strings)} 条，并启用 zh-Hans.lproj 与 CFBundleLocalizations")
 PY
 
+  resolve_sign_identity
   log "执行局部保权签名（不使用 --deep，签名身份: ${SIGN_IDENTITY}）..."
   local tmp_ent
   tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX)"
@@ -614,7 +698,8 @@ PY
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --sign - --entitlements "$tmp_ent" "$target_app"
   else
-    codesign --force --sign "$SIGN_IDENTITY" --options runtime --entitlements "$tmp_ent" "$target_app"
+    # 使用固定本地证书签名（不加 --options runtime，避免本地自签与官方内嵌 libcua_sdk.dylib 触发 TeamID 库校验冲突）
+    codesign --force --sign "$SIGN_IDENTITY" --entitlements "$tmp_ent" "$target_app"
   fi
   rm -f "$tmp_ent"
 
@@ -809,6 +894,11 @@ cmd_status() {
   else
     echo "更新监听: 未启用"
   fi
+  if has_local_cert; then
+    echo "固定证书: 已就绪 (\"$DEFAULT_CERT_NAME\"，升级自动保留系统权限)"
+  else
+    echo "固定证书: 未创建（运行 ./cua-spaces-hans.sh init-cert 可避免升级重复授权）"
+  fi
   echo "--- 后台登录项 ---"
   launchctl print "gui/$(id -u)/com.trycua.spaces.helper" 2>/dev/null | grep -E 'state =|parent bundle version|job state' | sed 's/^/  [helper] /' || echo "  [helper] 未注册"
   launchctl print "gui/$(id -u)/com.trycua.spaces.driver" 2>/dev/null | grep -E 'state =|parent bundle version|job state' | sed 's/^/  [driver] /' || echo "  [driver] 未注册"
@@ -840,6 +930,7 @@ case "$CMD" in
   patch)            cmd_patch ;;
   copy)             cmd_copy ;;
   restore)          cmd_restore ;;
+  init-cert)        cmd_init_cert ;;
   self-update)      cmd_self_update ;;
   watch)            cmd_watch ;;
   unwatch)          cmd_unwatch ;;
