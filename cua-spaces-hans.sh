@@ -4,7 +4,7 @@ set -euo pipefail
 # ==============================================================================
 # cua-spaces-hans: Cua Spaces (macOS) 简体中文汉化工具
 # - 顺应官方 i18next 架构，100% 正文隔离（不误改代码、终端与 Agent 对话）
-# - 内置 Antigravity-Hans 同款「文/A」标题栏/悬浮中英实时切换按钮
+# - 内置「文/A」标题栏/悬浮圆钮中英实时热切换组件
 # - 支持原地模式（APFS 零空间备份 + 一键无损还原）与独立副本模式
 # - 局部保权签名（禁用 --deep），原封保留内嵌虚拟化/录屏组件官方签名
 # ==============================================================================
@@ -95,8 +95,9 @@ register_helpers_and_launch() {
   local bin="$target/Contents/MacOS/CuaSpacesMac"
 
   log "刷新 macOS LaunchServices 缓存并重置后台登录项绑定..."
+  "$LSREGISTER" -u "$target" >/dev/null 2>&1 || true
   "$LSREGISTER" -f "$target" >/dev/null 2>&1 || true
-  sleep 1
+  sleep 2
   # 先显式注销旧签名绑定（防止 SMAppService.register 在已注册状态下跳过更新导致 Launch Constraint 冲突）
   "$bin" --driver-helper unregister >/dev/null 2>&1 || true
   "$bin" --service-helper unregister >/dev/null 2>&1 || true
