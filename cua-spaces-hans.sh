@@ -514,7 +514,6 @@ cmd_watch() {
   <string>com.cua-spaces-hans.watch</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
     <string>$SCRIPT_DIR/cua-spaces-hans.sh</string>
     <string>--auto-sync-hook</string>
   </array>
