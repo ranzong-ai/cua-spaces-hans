@@ -402,8 +402,8 @@ PY
   tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX)"
   codesign -d --entitlements - --xml "$ent_source_app" 2>/dev/null > "$tmp_ent"
 
-  # 清理原版过期的公证票据与隔离属性
-  rm -f "$target_app/Contents/CodeResources"
+  # 清理原版过期的公证票据、上次中断可能残留的 codesign 临时文件与隔离属性
+  rm -f "$target_app/Contents/CodeResources" "$target_app/Contents/MacOS/"*.cstemp
   xattr -dr com.apple.quarantine "$target_app" 2>/dev/null || true
 
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
