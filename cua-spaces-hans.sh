@@ -175,9 +175,22 @@ apply_switcher_patch() {
     "$WEB_DIR/src/components/shell/top-bar.tsx" \
     "$WEB_DIR/src/i18n/languages.ts" \
     "$WEB_DIR/src/components/spaces/tree-extras.tsx" \
-    "$WEB_DIR/src/lib/machines.ts" <<'JS'
+    "$WEB_DIR/src/lib/machines.ts" \
+    "$WEB_DIR/src/components/settings/core-section.tsx" \
+    "$WEB_DIR/src/components/settings/runtime-rows.tsx" \
+    "$WEB_DIR/src/components/settings/general-tab.tsx" \
+    "$WEB_DIR/src/routes/settings/about.tsx" <<'JS'
 const fs = require("fs");
-const [topBarPath, langPath, treeExtrasPath, machinesPath] = process.argv.slice(2);
+const [
+  topBarPath,
+  langPath,
+  treeExtrasPath,
+  machinesPath,
+  coreSectionPath,
+  runtimeRowsPath,
+  generalTabPath,
+  aboutPath,
+] = process.argv.slice(2);
 
 let topBar = fs.readFileSync(topBarPath, "utf8");
 if (!topBar.includes("./language-switcher")) {
@@ -240,6 +253,108 @@ if (!machines.includes("localizeCoreLabel(m.status)")) {
   );
 }
 fs.writeFileSync(machinesPath, machines, "utf8");
+
+// 补齐设置页所有由 core_bg.wasm 驱动的 CoreSettingsSection & CoreSettingsRow
+let coreSec = fs.readFileSync(coreSectionPath, "utf8");
+if (!coreSec.includes("@/i18n/core-l10n")) {
+  coreSec = coreSec.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel, localizeCoreRow } from "@/i18n/core-l10n";'
+  );
+}
+if (!coreSec.includes("localizeCoreLabel(section.title)")) {
+  coreSec = coreSec.replace(
+    "  const folded = new Set<string>();",
+    "  useT();\n  const folded = new Set<string>();"
+  );
+  coreSec = coreSec.replace(
+    "title={section.buttonHelp ?? undefined}",
+    "title={section.buttonHelp ? localizeCoreLabel(section.buttonHelp) : undefined}"
+  );
+  coreSec = coreSec.replace(
+    "              {section.button}\n            </Button>",
+    "              {localizeCoreLabel(section.button)}\n            </Button>"
+  );
+  coreSec = coreSec.replace(
+    "        {title ?? section.title}\n      </SectionHeading>",
+    "        {title ?? localizeCoreLabel(section.title)}\n      </SectionHeading>"
+  );
+}
+if (!coreSec.includes("row = localizeCoreRow(row)")) {
+  coreSec = coreSec.replace(
+    "  const t = useT();\n  const { openExternal } = useSession();",
+    "  const t = useT();\n  row = localizeCoreRow(row);\n  description = description ? localizeCoreLabel(description) : description;\n  const { openExternal } = useSession();"
+  );
+}
+fs.writeFileSync(coreSectionPath, coreSec, "utf8");
+
+// 补齐运行时检测行（runtime-rows.tsx）
+let runtimeRows = fs.readFileSync(runtimeRowsPath, "utf8");
+if (!runtimeRows.includes("@/i18n/core-l10n")) {
+  runtimeRows = runtimeRows.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!runtimeRows.includes("localizeCoreLabel(row.label)")) {
+  runtimeRows = runtimeRows.replace(
+    "<span data-row-label>{row.label}</span>",
+    "<span data-row-label>{localizeCoreLabel(row.label)}</span>"
+  );
+  runtimeRows = runtimeRows.replace(
+    "row.options.map((o) => ({ value: o.id, label: o.label }))",
+    "row.options.map((o) => ({ value: o.id, label: localizeCoreLabel(o.label) }))"
+  );
+  runtimeRows = runtimeRows.replace(
+    "        {row.label}\n      </span>",
+    "        {localizeCoreLabel(row.label)}\n      </span>"
+  );
+  runtimeRows = runtimeRows.replace(
+    'const state = editing ? t("settings.runtime.custom") : row.label;',
+    'const state = editing ? t("settings.runtime.custom") : localizeCoreLabel(row.label);'
+  );
+}
+fs.writeFileSync(runtimeRowsPath, runtimeRows, "utf8");
+
+// 补齐通用页隐私链接标签（general-tab.tsx）
+let generalTab = fs.readFileSync(generalTabPath, "utf8");
+if (!generalTab.includes("@/i18n/core-l10n")) {
+  generalTab = generalTab.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!generalTab.includes("localizeCoreLabel(dataLink.linkLabel)")) {
+  generalTab = generalTab.replace(
+    "{dataLink.linkLabel}",
+    "{localizeCoreLabel(dataLink.linkLabel)}"
+  );
+}
+fs.writeFileSync(generalTabPath, generalTab, "utf8");
+
+// 补齐关于页 core_bg.wasm 文本（about.tsx）
+let about = fs.readFileSync(aboutPath, "utf8");
+if (!about.includes("@/i18n/core-l10n")) {
+  about = about.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!about.includes("localizeCoreLabel(view.title)")) {
+  about = about.replace(
+    "<span data-about-title>{view.title}</span>",
+    "<span data-about-title>{localizeCoreLabel(view.title)}</span>"
+  );
+  about = about.replace(
+    "              {view.versionLine}\n            </span>",
+    "              {localizeCoreLabel(view.versionLine)}\n            </span>"
+  );
+  about = about.replace(
+    '<span data-about-link-label="">{link.label}</span>',
+    '<span data-about-link-label="">{localizeCoreLabel(link.label)}</span>'
+  );
+}
+fs.writeFileSync(aboutPath, about, "utf8");
 JS
 }
 
