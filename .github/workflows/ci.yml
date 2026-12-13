@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check shell script syntax
+        run: |
+          bash -n cua-spaces-hans.sh
+          bash -n "Cua Spaces 汉化助手.command"
+
+      - name: Audit Bash 3.2 compatibility, native dictionary & version sync
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+
+          script = pathlib.Path("cua-spaces-hans.sh").read_text(encoding="utf-8")
+          bad_vars = re.findall(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", script)
+          assert not bad_vars, f"Unbraced Bash variable adjacent to non-ASCII: {bad_vars}"
+
+          zh = json.loads(pathlib.Path("locales/native-zh-Hans.json").read_text(encoding="utf-8"))
+          assert isinstance(zh, dict) and len(zh) > 0, "native-zh-Hans.json must be non-empty"
+          for k, v in zh.items():
+              assert isinstance(k, str) and isinstance(v, str) and v.strip(), f"Invalid entry: {k}"
+              assert not k.startswith("menu.update."), f"Tray menu key should stay excluded: {k}"
+
+          ver = pathlib.Path("VERSION").read_text(encoding="utf-8").strip()
+          switcher = pathlib.Path("patches/language-switcher.tsx").read_text(encoding="utf-8")
+          assert f'HANS_VERSION = "{ver}"' in switcher, f"Version mismatch: VERSION={ver}"
+          assert "export function localizeCoreLabel" in pathlib.Path("patches/core-l10n.ts").read_text(encoding="utf-8")
+
+          print(f"OK: CI audit passed ({ver}, {len(zh)} native zh-Hans entries).")
+          PY

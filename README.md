@@ -8,6 +8,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-macOS-000000?logo=apple&logoColor=white)](https://github.com/ranzong-ai/cua-spaces-hans)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![CI](https://github.com/ranzong-ai/cua-spaces-hans/actions/workflows/ci.yml/badge.svg)](https://github.com/ranzong-ai/cua-spaces-hans/actions/workflows/ci.yml)
 [![Upstream PR](https://img.shields.io/badge/Upstream%20i18n-trycua%2Fcua%238983-2ea44f)](https://github.com/trycua/cua/pull/8983)
 
 在官方正式合入 [trycua/cua#8983](https://github.com/trycua/cua/pull/8983) 之前，为 macOS 版 **Cua Spaces** 提供工程化、可逆、零后台常驻的简体中文本地化与快捷语言切换能力。
@@ -18,22 +19,9 @@
 
 ## 效果预览
 
-<table>
-  <tr>
-    <td align="center" width="46%">
-      <img src="./docs/assets/menu-topbar.jpg" alt="标题栏语言切换菜单" />
-      <br /><sub>标题栏「文/A」实时切换菜单</sub>
-    </td>
-    <td align="center" width="27%">
-      <img src="./docs/assets/floating-zh.jpg" alt="悬浮圆钮中文模式" />
-      <br /><sub>可拖拽悬浮圆钮（中文）</sub>
-    </td>
-    <td align="center" width="27%">
-      <img src="./docs/assets/floating-en.jpg" alt="悬浮圆钮英文模式" />
-      <br /><sub>一键热切换回英文</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="./docs/assets/preview.png" alt="cua-spaces-hans 效果预览：标题栏语言切换菜单与悬浮圆钮" width="100%" />
+</p>
 
 ---
 
