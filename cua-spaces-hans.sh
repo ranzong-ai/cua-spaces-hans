@@ -80,14 +80,12 @@ app_team_id() {
 }
 
 is_official_signed() {
-  [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]]
+  [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]] && codesign --verify --strict "$1" >/dev/null 2>&1
 }
 
 official_has_native_zh() {
   local app="$1"
   is_official_signed "$app" || return 1
-  # 必须同时通过官方签名校验，避免把上次中断导致的半成品误判为“官方已内置中文”
-  codesign --verify "$app" >/dev/null 2>&1 || return 1
   grep -rq "简体中文" "$app/Contents/Resources/WebUI/assets/" 2>/dev/null
 }
 
@@ -256,7 +254,7 @@ prepare_webui_dist() {
     mkdir -p "$out_dir"
     local archive="$WEBUI_TAR"
     if [[ "$WEBUI_TAR" =~ ^https?:// ]]; then
-      archive="$(mktemp /tmp/cua-webui.XXXXXX.tar.gz)"
+      archive="$(mktemp /tmp/cua-webui.XXXXXX)"
       curl -fsSL "$WEBUI_TAR" -o "$archive"
     fi
     tar -xzf "$archive" -C "$out_dir"
@@ -401,7 +399,7 @@ PY
 
   log "执行局部保权签名（不使用 --deep，签名身份: ${SIGN_IDENTITY}）..."
   local tmp_ent
-  tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX.plist)"
+  tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX)"
   codesign -d --entitlements - --xml "$ent_source_app" 2>/dev/null > "$tmp_ent"
 
   # 清理原版过期的公证票据与隔离属性
