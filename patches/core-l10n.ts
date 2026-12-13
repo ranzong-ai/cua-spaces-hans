@@ -141,11 +141,11 @@ export function localizeCoreLabel(label: string, lng: string = i18next.language 
 export function localizeCoreRow<
   T extends {
     label: string;
-    help: string | null;
-    button: string | null;
-    value: string | null;
-    linkLabel: string | null;
-    placeholder: string | null;
+    help?: string | null;
+    button?: string | null;
+    value?: string | null;
+    linkLabel?: string | null;
+    placeholder?: string | null;
     options: readonly { id: string; label: string; active: boolean }[];
   },
 >(row: T, lng: string = i18next.language ?? "en"): T {

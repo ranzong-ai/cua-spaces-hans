@@ -115,7 +115,7 @@ register_helpers_and_launch() {
   if [[ "$NO_LAUNCH" -eq 0 ]]; then
     log "正在启动 $(basename "$target") 并同步后台登录项..."
     open "$target"
-    sleep 2
+    sleep 4
   fi
   "$bin" --driver-helper unregister >/dev/null 2>&1 || true
   "$bin" --service-helper unregister >/dev/null 2>&1 || true
