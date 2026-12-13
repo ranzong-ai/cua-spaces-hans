@@ -90,15 +90,15 @@ export function LanguageSwitcher() {
       toast(
         isZh
           ? copied
-            ? "已复制还原命令"
-            : "还原官方原版方法"
+            ? "已复制卸载汉化命令"
+            : "卸载汉化方法"
           : copied
-            ? "Restore command copied"
-            : "How to restore official build",
+            ? "Uninstall command copied"
+            : "How to uninstall localization",
         {
           description: isZh
-            ? `可在 cua-spaces-hans 目录执行：${RESTORE_CMD}，或直接双击「Cua Spaces 汉化助手.command」选择「一键无损还原官方原版」。`
-            : `Run "${RESTORE_CMD}" in cua-spaces-hans, or double-click "Cua Spaces 汉化助手.command" and choose Restore.`,
+            ? `可在 cua-spaces-hans 目录执行：${RESTORE_CMD}，或双击「Cua Spaces 汉化助手.command」选「卸载汉化」，将 1 秒无损还原官方签名原版，不删除任何账号与 Space 数据。`
+            : `Run "${RESTORE_CMD}" in cua-spaces-hans, or double-click "Cua Spaces 汉化助手.command" to restore the official signed app losslessly without touching your data.`,
           type: "info",
           group: "cua-spaces-hans",
         },
@@ -179,7 +179,7 @@ export function LanguageSwitcher() {
             onClick={handleRestoreGuide}
             className={cn(rowClass, "text-destructive data-highlighted:text-destructive")}
           >
-            <span>{isZh ? "还原官方原版…" : "Restore Official Build…"}</span>
+            <span>{isZh ? "卸载汉化…" : "Uninstall Localization…"}</span>
           </MenuPrimitive.Item>
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
