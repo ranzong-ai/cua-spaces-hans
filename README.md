@@ -133,9 +133,13 @@ cd cua-spaces-hans
 
 ## 已知边界
 
-1. **状态栏托盘菜单、刘海灵动岛与后台驻留提示保持英文**：状态栏托盘菜单（`Open Cua Spaces`、`Settings...`、`Quit Cua Spaces` 等）、MacBook 刘海灵动岛（`CuaSpacesNotchUI`）及关闭窗口后台驻留气泡的文案由已编译的原生 Rust / Swift 二进制直接渲染，且不跟随 WebUI 内语言切换。为确保稳定性（不修改二进制机器码）并避免中英混排，本项目主动保留其原貌，待官方抽离多语言后自动统一。
-2. **首次权限确认**：由于主包签名变更为本地签名，首次打开时需在「系统设置 → 隐私与安全性」勾选一次「屏幕录制」与「辅助功能」。运行一次 `./cua-spaces-hans.sh init-cert` 创建专属固定证书后，**以后每次升级重建都不会再重复弹窗要权限**。
-3. **不分发任何官方二进制**：本仓库仅包含构建脚本、UI 切换组件与 33 条原生词条；所有可执行文件与 `.wasm` 均来自用户本机已安装的正版 `Cua Spaces.app`。
+> [!IMPORTANT]
+> **Keyvault 与带登录态的应用传送（App Teleport）限制**：Cua Spaces 的 `Keyvault` 在底层强制校验调用方必须拥有 Cua AI 官方 Apple 开发者签名（`TeamIdentifier=YCK386LBJ7`），以保护用户已保存的密码与浏览器会话 Cookie。因此，**任何本地重签名的汉化版本均无法启用或解锁 Keyvault**（这是官方正当的安全边界，本项目绝不绕过）。如果你重度依赖 Keyvault，请通过 `./cua-spaces-hans.sh restore` 切回官方原版使用，或等待上游 [trycua/cua#8983](https://github.com/trycua/cua/pull/8983) 正式合入。
+
+1. **Keyvault 不可用**：详见上方重要说明；其余核心功能（本地/云 Space、Cua Driver、智能体、电脑与设置管理等）均不受影响。
+2. **状态栏托盘菜单、刘海灵动岛与后台驻留提示保持英文**：状态栏托盘菜单（`Open Cua Spaces`、`Settings...`、`Quit Cua Spaces` 等）、MacBook 刘海灵动岛（`CuaSpacesNotchUI`）及关闭窗口后台驻留气泡的文案由已编译的原生 Rust / Swift 二进制直接渲染，且不跟随 WebUI 内语言切换。为确保稳定性（不修改二进制机器码）并避免中英混排，本项目主动保留其原貌，待官方抽离多语言后自动统一。
+3. **首次权限确认**：由于主包签名变更为本地签名，首次打开时需在「系统设置 → 隐私与安全性」勾选一次「屏幕录制」与「辅助功能」。运行一次 `./cua-spaces-hans.sh init-cert` 创建专属固定证书后，**以后每次升级重建都不会再重复弹窗要权限**。
+4. **不分发任何官方二进制**：本仓库仅包含构建脚本、UI 切换组件与 33 条原生词条；所有可执行文件与 `.wasm` 均来自用户本机已安装的正版 `Cua Spaces.app`。
 
 ---
 

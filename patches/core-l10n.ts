@@ -160,6 +160,17 @@ const CORE_ZH_LABELS: Readonly<Record<string, string>> = {
   "Rescanning…": "正在扫描…",
   "Cua uses this to push a branch and open a pull request after you approve a card. The sign-in stays on this computer; Spaces never get it.":
     "在你批准卡片后，Cua 会用它推送分支并创建 Pull Request。登录信息仅留在这台电脑上，Space 永远无法获取。",
+
+  // Notifications & Keyvault tabs / status
+  Notifications: "通知",
+  "No notifications.": "暂无通知。",
+  "Mark all read": "全部标为已读",
+  "All Items": "全部项目",
+  Waiting: "待审批",
+  Access: "访问权限",
+  Recent: "最近记录",
+  "Keyvault is unavailable: this app is not signed by Cua (a development build, or a modified copy)":
+    "Keyvault 不可用：当前应用未经 Cua 官方签名（开发构建或本地修改版，如需使用 Keyvault 请还原官方签名版）",
 };
 
 export function localizeCoreLabel(label: string, lng: string = i18next.language ?? "en"): string {
@@ -179,6 +190,9 @@ export function localizeCoreLabel(label: string, lng: string = i18next.language 
 
   const signedInAs = /^Signed in as (.+)$/.exec(label);
   if (signedInAs) return `已登录为 ${signedInAs[1]}`;
+
+  const kvSigDetail = /^Only the Cua Spaces app and the cua it ships can set up the Keyvault\. It sees this app as (.+)\.$/.exec(label);
+  if (kvSigDetail) return `仅官方签名的 Cua Spaces 及其内置 cua 可启用 Keyvault（当前识别为 ${kvSigDetail[1]}）。`;
 
   return label;
 }

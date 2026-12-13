@@ -205,6 +205,21 @@ register_helpers_and_launch() {
   sleep 1
   "$bin" --service-helper register >/dev/null 2>&1 || true
   "$bin" --driver-helper register >/dev/null 2>&1 || true
+
+  # 校验后台登录项是否真正拉起；若偶发与冷启动抢锁导致 spawn failed，自动重试一次
+  sleep 2
+  local uid
+  uid="$(id -u)"
+  if ! launchctl print "gui/${uid}/com.trycua.spaces.helper" 2>/dev/null | grep -q "job state = running"; then
+    "$bin" --service-helper unregister >/dev/null 2>&1 || true
+    sleep 1
+    "$bin" --service-helper register >/dev/null 2>&1 || true
+  fi
+  if ! launchctl print "gui/${uid}/com.trycua.spaces.driver" 2>/dev/null | grep -q "job state = running"; then
+    "$bin" --driver-helper unregister >/dev/null 2>&1 || true
+    sleep 1
+    "$bin" --driver-helper register >/dev/null 2>&1 || true
+  fi
 }
 
 backup_official_app() {
@@ -265,7 +280,9 @@ apply_switcher_patch() {
     "$WEB_DIR/src/routes/settings/about.tsx" \
     "$WEB_DIR/src/components/settings/connections/connectors-page.tsx" \
     "$WEB_DIR/src/components/settings/connections/agent-menu-group.tsx" \
-    "$WEB_DIR/src/components/settings/connections/github-group.tsx" <<'JS'
+    "$WEB_DIR/src/components/settings/connections/github-group.tsx" \
+    "$WEB_DIR/src/routes/notifications/index.tsx" \
+    "$WEB_DIR/src/components/keyvault/keyvault-page.tsx" <<'JS'
 const fs = require("fs");
 const [
   topBarPath,
@@ -279,6 +296,8 @@ const [
   connectorsPagePath,
   agentMenuPath,
   githubGroupPath,
+  notificationsPagePath,
+  keyvaultPagePath,
 ] = process.argv.slice(2);
 
 let topBar = fs.readFileSync(topBarPath, "utf8");
@@ -528,6 +547,45 @@ if (!ghGroup.includes("localizeCoreLabel(view.rescanLabel)")) {
   ghGroup = ghGroup.replace("          {row.line}\n        </p>", "          {localizeCoreLabel(row.line)}\n        </p>");
 }
 fs.writeFileSync(githubGroupPath, ghGroup, "utf8");
+
+// 补齐通知页（Notifications / No notifications. / Mark all read）
+let notifPage = fs.readFileSync(notificationsPagePath, "utf8");
+if (!notifPage.includes("@/i18n/core-l10n")) {
+  notifPage = notifPage.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!notifPage.includes("localizeCoreLabel(view.emptyText)")) {
+  notifPage = notifPage.replace(
+    'title={view?.title ?? t("notifications.page.title")}',
+    'title={view?.title ? localizeCoreLabel(view.title) : t("notifications.page.title")}'
+  );
+  notifPage = notifPage.replace(
+    "                  {view.markAllLabel}",
+    "                  {localizeCoreLabel(view.markAllLabel)}"
+  );
+  notifPage = notifPage.replace(
+    "<EmptyState icon={<BellIcon />} title={view.emptyText} />",
+    "<EmptyState icon={<BellIcon />} title={localizeCoreLabel(view.emptyText)} />"
+  );
+}
+fs.writeFileSync(notificationsPagePath, notifPage, "utf8");
+
+// 补齐 Keyvault 分类标签与未签名提示
+let kvPage = fs.readFileSync(keyvaultPagePath, "utf8");
+if (!kvPage.includes("@/i18n/core-l10n")) {
+  kvPage = kvPage.replace(
+    'import { useT } from "@/i18n";',
+    'import { useT } from "@/i18n";\nimport { localizeCoreLabel } from "@/i18n/core-l10n";'
+  );
+}
+if (!kvPage.includes("localizeCoreLabel(c.title)")) {
+  kvPage = kvPage.replace("            {notice}", "            {localizeCoreLabel(notice)}");
+  kvPage = kvPage.replace("            {noticeDetail}", "            {localizeCoreLabel(noticeDetail)}");
+  kvPage = kvPage.replace("                    {c.title}", "                    {localizeCoreLabel(c.title)}");
+}
+fs.writeFileSync(keyvaultPagePath, kvPage, "utf8");
 JS
 }
 
