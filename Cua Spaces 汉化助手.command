@@ -24,6 +24,7 @@ return item 1 of picked
 OSA
 )
 
+set +e
 case "$CHOICE" in
   CANCEL)
     exit 0
@@ -56,6 +57,12 @@ case "$CHOICE" in
     "$CLI" status
     ;;
 esac
+RC=$?
+set -e
 
 echo ""
-read -r -p "操作已结束，按回车键关闭窗口..."
+if [[ "$RC" -eq 0 ]]; then
+  read -r -p "操作已成功完成，按回车键关闭窗口..."
+else
+  read -r -p "操作失败（退出码 ${RC}），请查看上方报错信息，按回车键关闭窗口..."
+fi

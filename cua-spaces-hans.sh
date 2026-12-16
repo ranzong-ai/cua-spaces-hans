@@ -83,7 +83,16 @@ app_team_id() {
 }
 
 is_official_signed() {
-  [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]] && codesign --verify --strict "$1" >/dev/null 2>&1
+  # 注意：官方 DMG/Sparkle 解压后常带 com.apple.FinderInfo 扩展属性，
+  # codesign --verify --strict 会因 FinderInfo 误判失败；不加 --strict 仍会完整校验签名与所有密封资源
+  [[ -d "$1" ]] && [[ "$(app_team_id "$1")" == "$OFFICIAL_TEAM_ID" ]] && codesign --verify "$1" >/dev/null 2>&1
+}
+
+strip_detritus_xattrs() {
+  local target="$1"
+  xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+  xattr -dr com.apple.FinderInfo "$target" 2>/dev/null || true
+  xattr -dr com.apple.ResourceFork "$target" 2>/dev/null || true
 }
 
 official_has_native_zh() {
@@ -232,6 +241,7 @@ backup_official_app() {
     if ! cp -cR "$SOURCE_APP" "$BACKUP_APP" 2>/dev/null; then
       ditto "$SOURCE_APP" "$BACKUP_APP"
     fi
+    strip_detritus_xattrs "$BACKUP_APP"
     echo "$cur_ver" > "$BACKUP_DIR/version.txt"
     ok "官方原版备份完成（v${cur_ver}）"
   elif [[ -d "$BACKUP_APP" ]] && is_official_signed "$BACKUP_APP"; then
@@ -258,9 +268,22 @@ ensure_upstream_repo() {
     log "同步上游分支 $UPSTREAM_BRANCH..."
     (
       cd "$UPSTREAM_DIR"
-      git fetch --depth 1 origin "$UPSTREAM_BRANCH" || warn "远端拉取失败，将复用本地已缓存源码"
+      if git fetch --depth 1 "$UPSTREAM_REPO" "$UPSTREAM_BRANCH"; then
+        git checkout -f -B "$UPSTREAM_BRANCH" FETCH_HEAD >/dev/null
+      else
+        warn "远端拉取失败，将复位本地已缓存源码至干净基线并继续构建"
+        git reset --hard HEAD >/dev/null
+      fi
     )
+  else
+    # 非 --rebuild-web 场景（如 core_bg.wasm 变更触发自动重编）也先复位跟踪文件至干净基线，避免叠打补丁
+    git -C "$UPSTREAM_DIR" reset --hard HEAD >/dev/null
   fi
+
+  local commit_sha commit_title
+  commit_sha="$(git -C "$UPSTREAM_DIR" rev-parse --short=12 HEAD)"
+  commit_title="$(git -C "$UPSTREAM_DIR" log -1 --format='%s' HEAD)"
+  ok "上游 WebUI 源码基线：${UPSTREAM_BRANCH}@${commit_sha}（${commit_title}）"
 }
 
 apply_switcher_patch() {
@@ -623,25 +646,40 @@ prepare_webui_dist() {
     return 0
   fi
 
-  # 路径 B：本地源码构建（复用已有 dist 或 --rebuild-web 重编）
+  # 路径 B：本地源码构建（仅当原版 core_bg.wasm 未变化时才复用已有 dist，避免官方升级后误用旧版核心模块）
+  local app_assets="$wasm_source_app/Contents/Resources/WebUI/assets"
+  local current_wasm_src current_wasm_sha cached_wasm_sha=""
+  current_wasm_src="$(ls "$app_assets"/core_bg-*.wasm 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$current_wasm_src" ]]; then
+    current_wasm_sha="$(shasum -a 256 "$current_wasm_src" | awk '{print $1}')"
+  fi
+  if [[ -f "$WEB_DIR/dist/.cua-source-wasm.sha256" ]]; then
+    cached_wasm_sha="$(cat "$WEB_DIR/dist/.cua-source-wasm.sha256" 2>/dev/null || true)"
+  fi
+
   if [[ "$REBUILD_WEB" -eq 0 && -d "$WEB_DIR/dist" ]] && ls "$WEB_DIR/dist/assets"/core_bg-*.wasm >/dev/null 2>&1; then
-    ok "复用已编译的中文 WebUI：$WEB_DIR/dist"
-    WEBUI_READY_DIR="$WEB_DIR/dist"
-    return 0
+    if [[ -n "$current_wasm_sha" && "$current_wasm_sha" != "$cached_wasm_sha" ]]; then
+      log "检测到官方 WebUI 核心模块已更新（core_bg.wasm 哈希变化），自动重新编译中文 WebUI..."
+    else
+      ok "复用已编译的中文 WebUI：$WEB_DIR/dist"
+      WEBUI_READY_DIR="$WEB_DIR/dist"
+      return 0
+    fi
   fi
 
   command -v node >/dev/null 2>&1 || err "未检测到 Node.js。请先安装 Node.js（brew install node），或使用 --webui-tar 指定预编译前端包。"
   command -v npm >/dev/null 2>&1 || err "未检测到 npm。"
 
+  [[ -n "$current_wasm_src" ]] || err "在 $wasm_source_app 中未找到原版 WebUI 核心模块（$app_assets/core_bg-*.wasm 缺失）。请先还原官方原版或重新安装官方 Cua Spaces.app。"
+
   ensure_upstream_repo
   apply_switcher_patch
 
   log "从本机原版提取 core_bg.wasm 并编译完整简体中文 WebUI..."
-  local app_assets="$wasm_source_app/Contents/Resources/WebUI/assets"
   mkdir -p "$WEB_DIR/src/bridge/core/wasm"
 
   local wasm_src core_js_src wasm_basename
-  wasm_src="$(ls "$app_assets"/core_bg-*.wasm | head -n 1)"
+  wasm_src="$current_wasm_src"
   core_js_src="$(grep -l "core_bg-" "$app_assets"/core-*.js | head -n 1)"
   wasm_basename="$(basename "$wasm_src")"
 
@@ -665,6 +703,9 @@ JS
     (cd "$WEB_DIR" && npm install --no-audit --no-fund)
   fi
   (cd "$WEB_DIR" && CORE_WASM_PREBUILT=1 npm run build)
+  if [[ -n "$current_wasm_sha" ]]; then
+    echo "$current_wasm_sha" > "$WEB_DIR/dist/.cua-source-wasm.sha256"
+  fi
   WEBUI_READY_DIR="$WEB_DIR/dist"
 }
 
@@ -672,9 +713,29 @@ inject_localization_and_sign() {
   local target_app="$1"
   local ent_source_app="$2"
 
-  log "写入中文 WebUI 资源..."
-  rm -rf "$target_app/Contents/Resources/WebUI"
-  ditto "$WEBUI_READY_DIR" "$target_app/Contents/Resources/WebUI"
+  log "写入中文 WebUI 资源（原子替换，写入失败不破坏原目录）..."
+  [[ -f "$WEBUI_READY_DIR/index.html" ]] || err "中文 WebUI 构建产物不完整（缺少 $WEBUI_READY_DIR/index.html），已中止以避免损坏应用。"
+  local res_dir="$target_app/Contents/Resources"
+  local webui_dir="$res_dir/WebUI"
+  local webui_staging="$res_dir/WebUI.hans-staging"
+  local webui_prev="$res_dir/WebUI.hans-prev"
+  rm -rf "$webui_staging" "$webui_prev"
+  # 使用 --norsrc 跳过扩展属性/资源分叉，避免写入 /Applications 下受保护 App 时触发权限或签名杂项错误
+  ditto --norsrc "$WEBUI_READY_DIR" "$webui_staging"
+  rm -f "$webui_staging/.cua-source-wasm.sha256"
+  [[ -f "$webui_staging/index.html" ]] || {
+    rm -rf "$webui_staging"
+    err "WebUI 写入暂存目录失败，已保留原 WebUI 目录未做破坏。"
+  }
+  if [[ -d "$webui_dir" ]]; then
+    mv "$webui_dir" "$webui_prev"
+  fi
+  if ! mv "$webui_staging" "$webui_dir"; then
+    [[ -d "$webui_prev" ]] && mv "$webui_prev" "$webui_dir" || true
+    rm -rf "$webui_staging"
+    err "原子替换 WebUI 失败，已自动回滚原 WebUI。"
+  fi
+  rm -rf "$webui_prev"
 
   log "写入原生 Swift 词条并启用 macOS 简体中文系统菜单栏..."
   # 1. 开启 App 与子 Bundle 的 CFBundleLocalizations (zh-Hans) 及 .lproj 目录
@@ -749,9 +810,9 @@ PY
   tmp_ent="$(mktemp /tmp/cua-spaces-ent.XXXXXX)"
   codesign -d --entitlements - --xml "$ent_source_app" 2>/dev/null > "$tmp_ent"
 
-  # 清理原版过期的公证票据、上次中断可能残留的 codesign 临时文件与隔离属性
+  # 清理原版过期的公证票据、上次中断可能残留的 codesign 临时文件与隔离/FinderInfo 杂项属性
   rm -f "$target_app/Contents/CodeResources" "$target_app/Contents/MacOS/"*.cstemp
-  xattr -dr com.apple.quarantine "$target_app" 2>/dev/null || true
+  strip_detritus_xattrs "$target_app"
 
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --sign - --entitlements "$tmp_ent" "$target_app"
@@ -834,6 +895,7 @@ cmd_restore() {
     if ! cp -cR "$BACKUP_APP" "$SOURCE_APP" 2>/dev/null; then
       ditto "$BACKUP_APP" "$SOURCE_APP"
     fi
+    strip_detritus_xattrs "$SOURCE_APP"
     codesign --verify --deep --strict "$SOURCE_APP"
     ok "已恢复 100% 官方签名原版（v$(app_version "$SOURCE_APP")，TeamID=$(app_team_id "$SOURCE_APP")）"
   else
